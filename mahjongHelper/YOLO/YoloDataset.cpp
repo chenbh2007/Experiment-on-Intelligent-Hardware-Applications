@@ -1,7 +1,6 @@
 #include "YoloDataset.hpp"
 
 #include <opencv2/opencv.hpp>
-#include <cjson/cJSON.h>
 
 #include <cmath>
 #include <cstdlib>
