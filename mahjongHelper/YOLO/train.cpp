@@ -27,8 +27,10 @@ yolo::Sample stack_batch(std::vector<yolo::Sample> samples){
         }
     }
     std::vector<torch::Tensor> target;
-    for (int k=0;k<targets.size();++k)
+    for (int k=0;k<targets.size();++k){
         target.push_back(torch::stack(targets[k],0));
+        targets[k].clear();
+    }
     return {torch::stack(inputs,0),std::move(target)};
 }
 

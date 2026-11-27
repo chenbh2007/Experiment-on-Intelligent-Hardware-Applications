@@ -50,7 +50,7 @@ double resize(cv::Mat &src,cv::Mat &res,int target_w,int target_h){
     cv::resize(src,resized,cv::Size(new_w,new_h),0,0,interp);
     int bottom=target_h-new_h;
     int right=target_w-new_w;
-    cv::copyMakeBorder(resized,res,0,bottom,0,right,cv::BORDER_REPLICATE);
+    cv::copyMakeBorder(resized,res,0,bottom,0,right,cv::BORDER_CONSTANT,cv::Scalar(0,0,0));
     return scale;
 }
 
