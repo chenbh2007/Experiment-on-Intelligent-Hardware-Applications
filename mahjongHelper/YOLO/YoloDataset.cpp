@@ -1,6 +1,7 @@
 #include "YoloDataset.hpp"
 
 #include <opencv2/opencv.hpp>
+#include <yaml-cpp/yaml.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -11,77 +12,31 @@
 #include <iterator>
 
 namespace yolo{
-std::map<std::string,int64_t> gesture_classes={{"1m",0},
-                                                {"1p",1},
-                                                {"1s",2},
-                                                {"2m",3},
-                                                {"2p",4},
-                                                {"2s",5},
-                                                {"3m",6},
-                                                {"3p",7},
-                                                {"3s",8},
-                                                {"4m",9},
-                                                {"4p",10},
-                                                {"4s",11},
-                                                {"5m",12},
-                                                {"5p",13},
-                                                {"5s",14},
-                                                {"6m",15},
-                                                {"6p",16},
-                                                {"6s",17},
-                                                {"7m",18},
-                                                {"7p",19},
-                                                {"7s",20},
-                                                {"8m",21},
-                                                {"8p",22},
-                                                {"8s",23},
-                                                {"9m",24},
-                                                {"9p",25},
-                                                {"9s",26},
-                                                {"chun",27},
-                                                {"east",28},
-                                                {"haku",29},
-                                                {"hatsu",30},
-                                                {"north",31},
-                                                {"south",32},
-                                                {"west",33},
-                                                {"tile_back",34}
-};
-std::vector<std::string> gesture_classes_dict={"1m",
-                                                "1p",
-                                                "1s",
-                                                "2m",
-                                                "2p",
-                                                "2s",
-                                                "3m",
-                                                "3p",
-                                                "3s",
-                                                "4m",
-                                                "4p",
-                                                "4s",
-                                                "5m",
-                                                "5p",
-                                                "5s",
-                                                "6m",
-                                                "6p",
-                                                "6s",
-                                                "7m",
-                                                "7p",
-                                                "7s",
-                                                "8m",
-                                                "8p",
-                                                "8s",
-                                                "9m",
-                                                "9p",
-                                                "9s",
-                                                "chun",
-                                                "east",
-                                                "haku",
-                                                "hatsu",
-                                                "north",
-                                                "south",
-                                                "west",
-                                                "tile_back"};
+std::map<std::string,int64_t> gesture_classes;
+std::map<int64_t,std::string> gesture_classes_dict;
+
+int initGestureMap(const std::string &yamlpath){
+    auto config=YAML::LoadFile(yamlpath);
+    auto names=config["names"];
+    if (names.IsSequence()){
+        for (int64_t i=0;i<names.size();++i){
+            std::string name_=names[i].as<std::string>();
+            gesture_classes.emplace(name_,i);
+            gesture_classes_dict.emplace(i,name_);
+        }
+        return 0;
+    }
+    else if (names.IsMap()){
+        for (const auto &name:names){
+            int64_t idx=name.first.as<int64_t>();
+            std::string name_=name.second.as<std::string>();
+            gesture_classes.emplace(name_,idx);
+            gesture_classes_dict.emplace(idx,name_);
+        }
+        return 0;
+    }
+    return -1;
+}
 
 double resize(cv::Mat &src,cv::Mat &res,int target_w,int target_h){
     cv::Mat resized;
@@ -100,7 +55,7 @@ double resize(cv::Mat &src,cv::Mat &res,int target_w,int target_h){
 }
 
 
-YoloDataset::YoloDataset(std::string annotations_dir,std::string data_dir,int w,int h):width(w),height(h){
+YoloDataset::YoloDataset(std::string annotations_dir,std::string data_dir,int w,int h,bool pre_train):width(w),height(h){
     for (const auto &annotations:std::filesystem::directory_iterator(annotations_dir)){
         if (annotations.path().extension()==".txt"){
             std::string uuid=annotations.path().filename().stem().string();
@@ -110,11 +65,19 @@ YoloDataset::YoloDataset(std::string annotations_dir,std::string data_dir,int w,
             std::ifstream ifs(annotations.path());
             std::vector<std::vector<float> > boxes;
             std::vector<int64_t> clss;
-            float cx,cy,w,h,s,c;
+            float cx,cy,w,h,s=0.0f,c=1.0f;
             int cls;
-            while (ifs>>cls>>cx>>cy>>w>>h>>s>>c){
-                boxes.push_back({cx,cy,w,h,s,c});
-                clss.push_back(cls);
+            if (!pre_train){
+                while (ifs>>cls>>cx>>cy>>w>>h>>s>>c){
+                    boxes.push_back({cx,cy,w,h,s,c});
+                    clss.push_back(cls);
+                }
+            }
+            else{
+                while (ifs>>cls>>cx>>cy>>w>>h){
+                    boxes.push_back({cx,cy,w,h,s,c});
+                    clss.push_back(cls);
+                }
             }
             labels.push_back(clss);
             bboxes.push_back(boxes);

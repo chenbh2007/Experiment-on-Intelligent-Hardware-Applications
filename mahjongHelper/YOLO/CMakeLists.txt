@@ -13,7 +13,7 @@ endif()
 find_package(Torch REQUIRED)
 find_package(CUDAToolkit QUIET)
 find_package(OpenCV 4 REQUIRED COMPONENTS core imgproc imgcodecs OPTIONAL_COMPONENTS highgui videoio)
-find_package(cJSON CONFIG REQUIRED)
+find_package(yaml-cpp CONFIG REQUIRED)
 
 # Shared core library (YoloDataset + common headers/dependencies + precompiled headers)
 add_library(yolo_common STATIC
@@ -31,8 +31,8 @@ target_include_directories(yolo_common PUBLIC
 target_link_libraries(yolo_common PUBLIC
     ${TORCH_LIBRARIES}
     ${OpenCV_LIBS}
-    cjson
 )
+target_link_libraries(yolo_common PRIVATE yaml-cpp::yaml-cpp)
 
 if(TARGET CUDA::cudart)
     target_link_libraries(yolo_common PUBLIC CUDA::cudart)

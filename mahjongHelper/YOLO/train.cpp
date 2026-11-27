@@ -76,7 +76,7 @@ std::pair<torch::Tensor,std::vector<torch::Tensor> > loss_func(const std::vector
     return {l_cls*cls_loss_avg+l_box*box_loss_avg+l_ctr*ctr_loss_avg+l_ang*ang_loss_avg,{cls_loss_avg,box_loss_avg,ctr_loss_avg,ang_loss_avg}};
 }
 
-std::vector<torch::Tensor> getboxes(const std::vector<torch::Tensor> &output,float threshold,int p,int s0,bool is_target=false){
+std::vector<torch::Tensor> getboxes(const std::vector<torch::Tensor> &output,float threshold,int p,int s0,bool is_target=false,bool is_pretrain=false){
     std::vector<torch::Tensor> result;
     int num_class=yolo::gesture_classes.size();
     std::vector<std::vector<torch::Tensor> > boxes(num_class);
@@ -95,7 +95,7 @@ std::vector<torch::Tensor> getboxes(const std::vector<torch::Tensor> &output,flo
         torch::Tensor xs=torch::arange(w,loc.options()).view({1,1,w});
         torch::Tensor ys=torch::arange(h,loc.options()).view({1,h,1});
         std::vector<torch::Tensor> cltrbsc=loc.unbind(-1);
-        torch::Tensor theta=0.5*torch::atan2(cltrbsc[5],cltrbsc[6]);
+        torch::Tensor theta=is_pretrain? torch::zeros_like(cltrbsc[5]):(0.5*torch::atan2(cltrbsc[5],cltrbsc[6]));
         torch::Tensor du=0.5*(cltrbsc[2]-cltrbsc[1]);
         torch::Tensor dv=0.5*(cltrbsc[4]-cltrbsc[3]);
         torch::Tensor st=torch::sin(theta);
@@ -190,7 +190,7 @@ std::vector<torch::Tensor> nms(const std::vector<torch::Tensor> &boxes,float thr
 }
 
 template <typename DataLoaderType,typename NetType>
-std::vector<std::vector<std::vector<float> > > eval_model(DataLoaderType &dataLoader,NetType &Net,float box_threshold,torch::Device device){
+std::vector<std::vector<std::vector<float> > > eval_model(DataLoaderType &dataLoader,NetType &Net,float box_threshold,torch::Device device,bool is_pretrain){
     float threshold;
     Net->eval();
     torch::NoGradGuard no_grad;
@@ -209,8 +209,8 @@ std::vector<std::vector<std::vector<float> > > eval_model(DataLoaderType &dataLo
             output[i*2]=torch::cat({output[i*2].slice(1,0,1).sigmoid(),torch::softplus(output[i*2].slice(1,1,5)),output[i*2].slice(1,5,7)},1);
             output[i*2+1]=output[i*2+1].sigmoid();
         }
-        std::vector<torch::Tensor> boxes_target=nms(getboxes(target,0.5f,3,8,true),0.99);
-        std::vector<torch::Tensor> base_boxes=getboxes(output,0.4f,3,8);
+        std::vector<torch::Tensor> boxes_target=nms(getboxes(target,0.5f,3,8,true,is_pretrain),0.99);
+        std::vector<torch::Tensor> base_boxes=getboxes(output,0.4f,3,8,false,is_pretrain);
         for (torch::Tensor &b:base_boxes){
             b=b.cpu();
         }
@@ -312,6 +312,12 @@ int main(int argc,char **argv){
     }
     torch::Device device=torch::kCUDA;
 
+    std::string data_yaml=config["data"]["data_yaml"].value_or("/path/to/data.yaml");
+    if (yolo::initGestureMap(data_yaml)<0){
+        std::cout<<"Can't parse data.yaml. Init failed. Exit. "<<std::endl;
+        return -1;
+    }
+
     
     int num_bottleneck=config["YOLO"]["num_bottleneck"].value_or(1);
     int base=config["YOLO"]["base"].value_or(64);
@@ -328,16 +334,18 @@ int main(int argc,char **argv){
     if (!std::filesystem::path(best_state_file).parent_path().empty()) std::filesystem::create_directories(std::filesystem::path(best_state_file).parent_path());
     if (std::filesystem::exists(state_file)) torch::load(Net,state_file);
     Net->to(device);
+    
+    bool is_pretrain=config["data"]["pre_train"].value_or(false);
 
     std::string train_picture_dir=config["data"]["train_picture_dir"].value_or("/path/to/dataset");
     std::string train_annotations_dir=config["data"]["train_annotations_dir"].value_or("/path/to/annotations"); 
     int w=config["data"]["width"].value_or(512);
     int h=config["data"]["height"].value_or(512);
-    yolo::YoloDataset train_dataset(train_annotations_dir,train_picture_dir,w,h);
+    yolo::YoloDataset train_dataset(train_annotations_dir,train_picture_dir,w,h,is_pretrain);
 
     std::string eval_picture_dir=config["data"]["eval_picture_dir"].value_or("/path/to/eval_dataset");
     std::string eval_annotations_dir=config["data"]["eval_annotations_dir"].value_or("/path/to/eval_annotations");
-    yolo::YoloDataset eval_dataset(eval_annotations_dir,eval_picture_dir,w,h);
+    yolo::YoloDataset eval_dataset(eval_annotations_dir,eval_picture_dir,w,h,is_pretrain);
 
     int batch_size=config["control"]["batch_size"].value_or(64);
     int opt_every_step=config["control"]["opt_every_step"].value_or(1);
@@ -357,6 +365,7 @@ int main(int argc,char **argv){
     float l_box=config["loss"]["l_box"].value_or(1.0f);
     float l_ctr=config["loss"]["l_ctr"].value_or(0.8f);
     float l_ang=config["loss"]["l_angle"].value_or(1.0f);
+    if (is_pretrain) l_ang=0.0f;
     float alpha=config["loss"]["alpha"].value_or(0.25f);
     float gamma=config["loss"]["gamma"].value_or(2.0f);
     float box_threshold=config["loss"]["box_threshold"].value_or(0.5f);
@@ -437,7 +446,7 @@ int main(int argc,char **argv){
                 ofs<<epoch<<" "<<step;
             }
             if (step%test_every_step==0){
-                auto score=eval_model(eval_dataloader,Net,box_threshold,device);
+                auto score=eval_model(eval_dataloader,Net,box_threshold,device,is_pretrain);
                 for (int l=0;l<5&&is_running;l++){
                     for (int cls=0;cls<num_class;cls++){
                         eval_log<<epoch<<"\t"

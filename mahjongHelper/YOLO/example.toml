@@ -1,38 +1,45 @@
-# SignClassifier_YOLO 配置示例（用于 mute.json 简单测试或迁移到 Colab 训练）
-# 目录结构要求（参考 YoloDataset.cu）：
-#   annotations_dir/
-#     └── mute.json          # 标注文件名 stem 为类别名
-#   picture_dir/
-#     └── mute/              # 必须存在与 json 同名的子目录，内部放对应的 .jpg 图片
-#         ├── 441091d7-e003-46f3-a61f-25f73234abe0.jpg
-#         └── ...
+# 麻将牌检测配置示例，默认使用 YOLOv8 Detect 水平框标注预训练。
+# 请先改为实际数据路径。相对路径以启动 train 时的工作目录为准。
+# 从项目根目录运行 ./YOLO/build/train ./YOLO/example.toml
+
+[data]
+# YAML 提供 names 类别表，类别 ID 从 0 开始且连续。
+# 下面四个目录用于指定训练集和验证集。
+data_yaml = "./datasets/mahjong/data.yaml"
+train_picture_dir = "./datasets/mahjong/train/images"
+train_annotations_dir = "./datasets/mahjong/train/labels"
+eval_picture_dir = "./datasets/mahjong/valid/images"
+eval_annotations_dir = "./datasets/mahjong/valid/labels"
+
+# 每个样本由同名 .jpg 和 .txt 配对。背景图也需要一个空 .txt。
+# true 使用 YOLOv8 Detect 五列标签 class cx cy w h，坐标和宽高均归一化。
+# false 使用项目的七列旋转框标签 class cx cy w h sin2theta cos2theta。
+# 训练集和验证集须使用同一种标签格式。
+pre_train = true
+
+# 输入宽度和高度须为 32 的倍数。
+width = 512
+height = 512
 
 [YOLO]
-# 注意：当前 train.cpp 第 232 行将 P_channel 硬编码为 base * 32。
-# 若保持该写法，建议将 base 设为 16~24、缩放比设为 0.5，避免 Neck/Head 通道过大爆显存。
 base = 16
+p_channel = 512
 num_bottleneck = 1
 enable_shortcut = true
 r_C2f = 0.5
 r_bottleneck = 0.5
 
 [model]
-state_file = "./runs/mute_test/state.pt"
-best_state_file = "./runs/mute_test/best.pt"
-
-[data]
-# 简单测试时，可把 mute.json 放到 ./test_data/annotations/mute.json，
-# 把对应的少量 .jpg 放到 ./test_data/images/mute/ 下（测试时 train 与 eval 可暂指同一目录）
-train_annotations_dir = "./test_data/annotations"
-train_picture_dir = "./test_data/images"
-eval_annotations_dir = "./test_data/annotations"
-eval_picture_dir = "./test_data/images"
-# 预分配的 GPU 图像缓冲区像素数（如 1920*1080=2073600；若原图更大程序会自动扩容）
-max_size = 2073600
+# state_file 已存在时自动加载，best_state_file 保存验证得分最高的权重。
+# 切换到旋转框微调时另设模型、优化器和日志路径。
+# 类别表及 ID 顺序相同时，可将预训练权重复制到微调的 state_file。
+state_file = "./runs/mahjong_pretrain/state.pt"
+best_state_file = "./runs/mahjong_pretrain/best.pt"
 
 [control]
-# 简单测试可用较小 batch；在 Colab T4/A100 上正式训练可按显存调到 16~64
 batch_size = 4
+workers = 2
+# 每隔多少个 batch 更新参数、保存或评估。
 opt_every_step = 1
 save_every_step = 20
 test_every_step = 20
@@ -41,18 +48,20 @@ test_every_step = 20
 l_cls = 0.5
 l_box = 1.0
 l_ctr = 0.8
+# 预训练时程序会将角度损失权重置为 0。
+l_angle = 1.0
 alpha = 0.25
 gamma = 2.0
-# NMS 的 IoU 抑制阈值
+# 验证时 NMS 的 IoU 抑制阈值。
 box_threshold = 0.25
 
 [optim]
 lr = 1e-4
 weight_decay = 0.01
 eps = 1e-8
-checkpoint = "./runs/mute_test/optim_checkpoint.pt"
+# 文件存在时自动恢复优化器状态。
+checkpoint = "./runs/mahjong_pretrain/optim_checkpoint.pt"
 
 [log]
 log_every_step = 1
-# 训练日志文件 train_log.tsv、eval_log.tsv、epoch_step、best_record 均保存在此目录
-log_dir = "./runs/mute_test/logs"
+log_dir = "./runs/mahjong_pretrain/logs"
