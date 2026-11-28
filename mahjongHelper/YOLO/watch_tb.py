@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 TRAIN_TAGS = ("loss_tot", "loss_cls", "loss_box", "loss_ctr", "loss_angle")
-DEFAULT_EVAL_ROWS = 5 * 34  # train.cpp's confidence thresholds × current classes
+EVAL_THRESHOLDS = (0.4, 0.5, 0.6, 0.7, 0.8)
 
 
 class TsvTail:
@@ -93,31 +93,41 @@ class EvalRuns:
     def __init__(self, expected_rows: int) -> None:
         self.expected_rows = expected_rows
         self.rows: list[EvalRow] = []
-        self.keys: set[tuple[float, str]] = set()
-
-    def finish(self) -> list[EvalRow]:
-        rows = self.rows
-        self.rows = []
-        self.keys.clear()
-        if self.expected_rows and len(rows) != self.expected_rows:
-            return []
-        return rows
+        self.classes_by_threshold: dict[float, set[str]] = defaultdict(set)
+        self.run_key: tuple[int, int, float] | None = None
 
     def push(self, row: EvalRow) -> list[EvalRow]:
-        key = (row.threshold, row.class_name)
-        completed = []
-        if self.rows:
-            first = self.rows[0]
-            if (row.epoch, row.step, row.box_threshold) != (
-                first.epoch, first.step, first.box_threshold
-            ) or key in self.keys:
-                completed = self.finish()
-
+        run_key = (row.epoch, row.step, row.box_threshold)
+        seen_classes = self.classes_by_threshold.get(row.threshold)
+        if run_key != self.run_key or (seen_classes is not None and row.class_name in seen_classes):
+            self.rows.clear()
+            self.classes_by_threshold.clear()
+            self.run_key = run_key
         self.rows.append(row)
-        self.keys.add(key)
-        if self.expected_rows and len(self.rows) == self.expected_rows:
-            return self.finish()
-        return completed
+        self.classes_by_threshold[row.threshold].add(row.class_name)
+
+        # train.cpp writes every class at one threshold before moving to the next.
+        if row.threshold != EVAL_THRESHOLDS[-1]:
+            return []
+        classes = self.classes_by_threshold.get(EVAL_THRESHOLDS[0])
+        if (
+            not classes
+            or len(self.classes_by_threshold) != len(EVAL_THRESHOLDS)
+            or any(self.classes_by_threshold.get(t) != classes for t in EVAL_THRESHOLDS)
+        ):
+            return []
+
+        rows, self.rows = self.rows, []
+        self.classes_by_threshold.clear()
+        self.run_key = None
+        if self.expected_rows and len(rows) != self.expected_rows:
+            print(
+                f"[watch_tb] eval step {row.step}: found {len(rows)} rows, "
+                f"expected {self.expected_rows} (--eval-rows)",
+                file=sys.stderr,
+            )
+            return []
+        return rows
 
 
 def log_evaluation(writer: "SummaryWriter", rows: list[EvalRow], per_class: bool) -> None:
@@ -174,8 +184,8 @@ def main() -> int:
     source.add_argument("--config", type=Path, help="Read [log].log_dir from the training TOML")
     parser.add_argument("--tb-dir", type=Path, help="Output directory (default: <log-dir>/tb)")
     parser.add_argument("--interval", type=float, default=5.0, help="Polling interval in seconds")
-    parser.add_argument("--eval-rows", type=int, default=DEFAULT_EVAL_ROWS,
-                        help="Rows per evaluation (default: 170; 0 groups by step and allows partial runs)")
+    parser.add_argument("--eval-rows", type=int, default=0,
+                        help="Require an exact row count per evaluation (default: infer from the logged classes)")
     parser.add_argument("--per-class", action="store_true", help="Also log each class's F1 and IoU")
     parser.add_argument("--once", action="store_true", help="Convert existing logs and exit")
     args = parser.parse_args()
@@ -241,7 +251,6 @@ def main() -> int:
             writer.flush()
             stopped.wait(args.interval)
 
-        log_evaluation(writer, runs.finish(), args.per_class)
     return 0
 
 
