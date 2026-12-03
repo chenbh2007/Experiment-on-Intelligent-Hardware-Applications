@@ -3,6 +3,8 @@
 #include<torch/torch.h>
 #include<vector>
 #include<memory>
+#include<cstdint>
+
 namespace yolo{
     struct Conv:torch::nn::Module{
         torch::nn::Conv2d conv{nullptr};

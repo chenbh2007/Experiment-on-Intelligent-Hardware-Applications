@@ -1,6 +1,7 @@
 #include "YoloDataset.hpp"
 
-#include <opencv2/opencv.hpp>
+#include <opencv2/imgproc.hpp>
+#include <opencv2/imgcodecs.hpp>
 #include <yaml-cpp/yaml.h>
 
 #include <cmath>
@@ -8,8 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
-#include <iterator>
+#include <algorithm>
 
 namespace yolo{
 std::map<std::string,int64_t> gesture_classes;

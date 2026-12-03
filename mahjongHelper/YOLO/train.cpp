@@ -2,8 +2,10 @@
 #include "YOLOStructure.hpp"
 #include "toml.hpp"
 
+#include <opencv2/imgproc.hpp>
 #include <csignal>
 #include <iostream>
+#include <numbers>
 #include <filesystem>
 #include <iomanip>
 #include <algorithm>
@@ -299,7 +301,6 @@ std::ofstream open_tsv(const std::filesystem::path &p,const std::string &header)
     return ofs;
 }
 
-#ifndef TRAIN_AS_LIBRARY
 int main(int argc,char **argv){
     std::signal(SIGINT,handler);
     if (argc<2){
@@ -526,5 +527,3 @@ int main(int argc,char **argv){
     }
     return 0;
 }
-#endif
-
