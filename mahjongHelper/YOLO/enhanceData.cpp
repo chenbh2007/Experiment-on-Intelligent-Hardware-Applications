@@ -1,6 +1,11 @@
 #include"toml.hpp"
-#include<opencv2/opencv.hpp>
+#include<opencv2/core.hpp>
+#include<opencv2/imgproc.hpp>
+#include<opencv2/imgcodecs.hpp>
 #include<iostream>
+#include<iomanip>
+#include<string>
+#include<utility>
 #include<fstream>
 #include<filesystem>
 #include<algorithm>
