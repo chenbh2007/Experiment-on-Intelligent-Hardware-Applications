@@ -23,12 +23,11 @@ namespace yolo{
             float conf;
             int label;
             for (size_t j=0;j<w*h;j++){
-                size_t offset=j*num_class;
-                conf=cls_pic[i][offset];
+                conf=cls_pic[i][j];
                 label=0;
                 for (int cls=1;cls<num_class;++cls){
-                    if (cls_pic[i][offset+cls]>conf){
-                        conf=cls_pic[i][offset+cls];
+                    if (cls_pic[i][cls*area+j]>conf){
+                        conf=cls_pic[i][cls*area+j];
                         label=cls;
                     }
                 }
@@ -54,6 +53,7 @@ namespace yolo{
                 else{
                     cx=x-du;
                     cy=y-dv;
+                    theta=0.0f;
                 }
                 obb tmp;
                 tmp.box=cv::RotatedRect(cv::Point2f(cx*step[i],cy*step[i]),cv::Size2f(bw*step[i],bh*step[i]),theta/std::numbers::pi*180);

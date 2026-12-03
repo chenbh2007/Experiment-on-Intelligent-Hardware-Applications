@@ -7,14 +7,28 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Build switches: allow board-side builds without LibTorch/CUDA
 # and PC/Colab training builds without AscendCL.
-option(BUILD_DECODE  "Build LibTorch-free OBB decode/NMS static library (yolo_decode)" ON)
-option(BUILD_ENHANCE "Build dataset augmentation tool (enhanceData)" ON)
-option(BUILD_TRAIN   "Build LibTorch training executable (train)" ON)
-option(BUILD_CLIENT  "Build AscendCL board inference executable (client)" OFF)
+option(BUILD_PREPROCESS "Build LibTorch-free preprocessing & label map library (yolo_preprocess)" ON)
+option(BUILD_DECODE     "Build LibTorch-free OBB decode/NMS static library (yolo_decode)" ON)
+option(BUILD_ENHANCE    "Build dataset augmentation tool (enhanceData)" ON)
+option(BUILD_TRAIN      "Build LibTorch training executable (train)" ON)
+option(BUILD_CLIENT     "Build AscendCL board inference executable (client)" OFF)
+
+set(_need_preprocess OFF)
+if(BUILD_PREPROCESS OR BUILD_TRAIN OR BUILD_CLIENT)
+    set(_need_preprocess ON)
+endif()
+
+set(_need_decode OFF)
+if(BUILD_DECODE OR BUILD_CLIENT)
+    set(_need_decode ON)
+endif()
 
 # ---------- OpenCV (request only required modules) ----------
-set(_opencv_required_components core imgproc)
+set(_opencv_required_components core)
 set(_opencv_optional_components)
+if(_need_preprocess OR _need_decode OR BUILD_ENHANCE OR BUILD_TRAIN OR BUILD_CLIENT)
+    list(APPEND _opencv_required_components imgproc)
+endif()
 if(BUILD_ENHANCE OR BUILD_TRAIN OR BUILD_CLIENT)
     list(APPEND _opencv_required_components imgcodecs)
 endif()
@@ -47,8 +61,34 @@ function(yolo_link_opencv target_name scope)
     endif()
 endfunction()
 
-# ---------- 1. Pure C++ / OpenCV OBB Decode & NMS Library ----------
-if(BUILD_DECODE OR BUILD_CLIENT)
+# Helper: link yaml-cpp across Debian/Ubuntu versions (yaml-cpp::yaml-cpp vs yaml-cpp).
+function(yolo_link_yaml_cpp target_name scope)
+    if(TARGET yaml-cpp::yaml-cpp)
+        target_link_libraries(${target_name} ${scope} yaml-cpp::yaml-cpp)
+    elseif(TARGET yaml-cpp)
+        target_link_libraries(${target_name} ${scope} yaml-cpp)
+    else()
+        target_include_directories(${target_name} ${scope} ${YAML_CPP_INCLUDE_DIR})
+        target_link_libraries(${target_name} ${scope} ${YAML_CPP_LIBRARIES})
+    endif()
+endfunction()
+
+# ---------- 1. Pure C++ / OpenCV Preprocessing & Label Map Library ----------
+if(_need_preprocess)
+    find_package(yaml-cpp CONFIG REQUIRED)
+
+    add_library(yolo_preprocess STATIC
+        preprocess.cpp
+        preprocess.hpp
+    )
+    target_include_directories(yolo_preprocess PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    yolo_link_opencv(yolo_preprocess PUBLIC core)
+    yolo_link_opencv(yolo_preprocess PRIVATE imgproc)
+    yolo_link_yaml_cpp(yolo_preprocess PRIVATE)
+endif()
+
+# ---------- 2. Pure C++ / OpenCV OBB Decode & NMS Library ----------
+if(_need_decode)
     add_library(yolo_decode STATIC
         decode.cpp
         decode.hpp
@@ -58,7 +98,7 @@ if(BUILD_DECODE OR BUILD_CLIENT)
     yolo_link_opencv(yolo_decode PRIVATE imgproc)
 endif()
 
-# ---------- 2. Dataset Augmentation Tool (No LibTorch required) ----------
+# ---------- 3. Dataset Augmentation Tool (No LibTorch / yaml-cpp required) ----------
 if(BUILD_ENHANCE)
     add_executable(enhanceData
         enhanceData.cpp
@@ -68,7 +108,7 @@ if(BUILD_ENHANCE)
     yolo_link_opencv(enhanceData PRIVATE core imgproc imgcodecs)
 endif()
 
-# ---------- 3. LibTorch Training Module (PC / Colab GPU) ----------
+# ---------- 4. LibTorch Training Module (PC / Colab GPU) ----------
 if(BUILD_TRAIN)
     # Help CMake/Torch locate nvcc when /usr/local/cuda/bin is not in PATH (e.g. Colab SSH).
     if(NOT DEFINED CMAKE_CUDA_COMPILER AND NOT DEFINED ENV{CUDACXX} AND EXISTS "/usr/local/cuda/bin/nvcc")
@@ -77,7 +117,6 @@ if(BUILD_TRAIN)
 
     find_package(Torch REQUIRED)
     find_package(CUDAToolkit QUIET)
-    find_package(yaml-cpp CONFIG REQUIRED)
 
     add_library(yolo_train_common STATIC
         YoloDataset.cpp
@@ -85,18 +124,11 @@ if(BUILD_TRAIN)
         YOLOStructure.hpp
     )
     target_include_directories(yolo_train_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(yolo_train_common PUBLIC ${TORCH_LIBRARIES})
-    yolo_link_opencv(yolo_train_common PUBLIC core)
-    yolo_link_opencv(yolo_train_common PRIVATE imgproc imgcodecs)
-
-    if(TARGET yaml-cpp::yaml-cpp)
-        target_link_libraries(yolo_train_common PRIVATE yaml-cpp::yaml-cpp)
-    elseif(TARGET yaml-cpp)
-        target_link_libraries(yolo_train_common PRIVATE yaml-cpp)
-    else()
-        target_include_directories(yolo_train_common PRIVATE ${YAML_CPP_INCLUDE_DIR})
-        target_link_libraries(yolo_train_common PRIVATE ${YAML_CPP_LIBRARIES})
-    endif()
+    target_link_libraries(yolo_train_common PUBLIC
+        yolo_preprocess
+        ${TORCH_LIBRARIES}
+    )
+    yolo_link_opencv(yolo_train_common PRIVATE imgcodecs)
 
     if(TARGET CUDA::cudart)
         target_link_libraries(yolo_train_common PUBLIC CUDA::cudart)
@@ -122,8 +154,15 @@ if(BUILD_TRAIN)
     target_precompile_headers(train REUSE_FROM yolo_train_common)
 endif()
 
-# ---------- 4. AscendCL Board Inference Client (Atlas 200I DK A2) ----------
+# ---------- 5. AscendCL Board Inference Client (Atlas 200I DK A2) ----------
 if(BUILD_CLIENT)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/client.cpp")
+        message(FATAL_ERROR
+            "BUILD_CLIENT=ON requires client.cpp in ${CMAKE_CURRENT_SOURCE_DIR}, "
+            "but client.cpp was not found."
+        )
+    endif()
+
     set(ASCEND_CANN_PATH "" CACHE PATH "Path to Ascend CANN toolkit root (e.g. /usr/local/Ascend/ascend-toolkit/latest)")
     set(_ascend_hints)
     if(ASCEND_CANN_PATH)
@@ -170,18 +209,12 @@ if(BUILD_CLIENT)
     )
     target_include_directories(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(client PRIVATE
+        yolo_preprocess
         yolo_decode
         AscendCL::ascendcl
     )
     yolo_link_opencv(client PRIVATE core imgproc imgcodecs videoio)
     if(OpenCV_highgui_FOUND AND TARGET opencv_highgui)
         target_link_libraries(client PRIVATE opencv_highgui)
-    endif()
-
-    find_package(yaml-cpp CONFIG QUIET)
-    if(TARGET yaml-cpp::yaml-cpp)
-        target_link_libraries(client PRIVATE yaml-cpp::yaml-cpp)
-    elseif(TARGET yaml-cpp)
-        target_link_libraries(client PRIVATE yaml-cpp)
     endif()
 endif()

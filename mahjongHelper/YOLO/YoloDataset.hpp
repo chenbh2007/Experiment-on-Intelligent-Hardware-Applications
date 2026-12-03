@@ -4,20 +4,11 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <vector>
-#include <opencv2/core.hpp>
 
 namespace yolo{
 using Sample=torch::data::Example<torch::Tensor,std::vector<torch::Tensor> >;
-
-extern std::map<std::string,int64_t> gesture_classes;
-extern std::map<int64_t,std::string> gesture_classes_dict;
-
-double resize(cv::Mat& src,cv::Mat& res,int target_w,int target_h);
-
-int initGestureMap(const std::string &yamlpath);
 
 class YoloDataset:public torch::data::datasets::Dataset<YoloDataset,Sample>{
     private:
