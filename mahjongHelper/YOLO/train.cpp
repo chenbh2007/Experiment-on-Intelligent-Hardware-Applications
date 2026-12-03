@@ -1,23 +1,23 @@
 #include "YoloDataset.hpp"
 #include "YOLOStructure.hpp"
 #include "toml.hpp"
+#include "preprocess.hpp"
 
 #include <opencv2/imgproc.hpp>
 #include <csignal>
 #include <iostream>
 #include <numbers>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <algorithm>
 #include <numeric>
 
 static volatile sig_atomic_t is_running=1;
-#ifndef TRAIN_AS_LIBRARY
 void handler(int sig){
     (void)sig;
     is_running=0;
 }
-#endif
 
 yolo::Sample stack_batch(std::vector<yolo::Sample> samples){
     std::vector<torch::Tensor> inputs;
