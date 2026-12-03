@@ -3,6 +3,7 @@
 #include<yaml-cpp/yaml.h>
 #include<algorithm>
 #include<cmath>
+#include<cassert>
 
 namespace yolo{
 std::map<std::string,int64_t> gesture_classes;
@@ -61,5 +62,12 @@ double preprocessFlow(const cv::Mat &raw,std::vector<cv::Mat> &res,int target_w,
     }
     return scale;
 }
-
+double preprocessFlow(const cv::Mat &raw,float *res,int target_w,int target_h){
+    std::vector<cv::Mat> dst;
+    int planesize=target_w*target_h;
+    for (int c=0;c<3;++c){
+        dst.push_back(cv::Mat(target_h,target_w,CV_32FC1,res+c*planesize));
+    }
+    return preprocessFlow(raw,dst,target_w,target_h);
+}
 }

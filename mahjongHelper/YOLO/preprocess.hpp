@@ -14,5 +14,6 @@ namespace yolo{
  
     double resize(const cv::Mat &src,cv::Mat &dst,int target_width,int target_height);
     double preprocessFlow(const cv::Mat &raw,std::vector<cv::Mat> &res,int target_width,int target_height);
+    double preprocessFlow(const cv::Mat &raw,float *res,int target_width,int target_height);
 }
 #endif
