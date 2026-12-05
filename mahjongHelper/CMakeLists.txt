@@ -6,11 +6,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Top-level build switches: default to board client + LibTorch-free YOLO libraries.
-option(BUILD_CLIENT     "Build AscendCL mahjong client (mahjongCalculater)" ON)
+option(BUILD_CLIENT     "Build mahjong client (mahjongCalculater)" ON)
 option(BUILD_PREPROCESS "Build YOLO preprocessing & label map library (yolo_preprocess)" ON)
 option(BUILD_DECODE     "Build YOLO OBB decode/NMS library (yolo_decode)" ON)
 option(BUILD_ENHANCE    "Build YOLO dataset augmentation tool (enhanceData)" OFF)
 option(BUILD_TRAIN      "Build LibTorch training executable in YOLO/ (train)" OFF)
+
+set(INFER_BACKEND "ASCEND" CACHE STRING "Inference backend implementation (ASCEND, ONNX)")
+set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX)
 
 if(BUILD_CLIENT)
     set(BUILD_PREPROCESS ON CACHE BOOL "Required by mahjongCalculater" FORCE)
@@ -25,51 +28,142 @@ if(BUILD_CLIENT)
         COMPONENTS core imgproc videoio highgui
         OPTIONAL_COMPONENTS imgcodecs
     )
+    find_package(Threads REQUIRED)
 
-    # ---------- AscendCL (CANN) ----------
-    set(ASCEND_CANN_PATH "" CACHE PATH
-        "Path to Ascend CANN toolkit root (e.g. /usr/local/Ascend/ascend-toolkit/latest)"
-    )
-    set(_ascend_hints)
-    if(ASCEND_CANN_PATH)
-        list(APPEND _ascend_hints "${ASCEND_CANN_PATH}")
-    endif()
-    if(DEFINED ENV{ASCEND_TOOLKIT_HOME} AND NOT "$ENV{ASCEND_TOOLKIT_HOME}" STREQUAL "")
-        list(APPEND _ascend_hints "$ENV{ASCEND_TOOLKIT_HOME}")
-    endif()
-    if(DEFINED ENV{ASCEND_HOME_PATH} AND NOT "$ENV{ASCEND_HOME_PATH}" STREQUAL "")
-        list(APPEND _ascend_hints "$ENV{ASCEND_HOME_PATH}")
-    endif()
-    list(APPEND _ascend_hints
-        "/usr/local/Ascend/ascend-toolkit/latest"
-        "$ENV{HOME}/Ascend/ascend-toolkit/latest"
-    )
+    # ---------- Decoupled inference backend ----------
+    string(TOUPPER "${INFER_BACKEND}" _infer_backend_upper)
+    set(_backend_rpaths "")
 
-    find_path(ASCENDCL_INCLUDE_DIR
-        NAMES acl/acl.h
-        HINTS ${_ascend_hints}
-        PATH_SUFFIXES include runtime/include acllib/include
-    )
-    find_library(ASCENDCL_LIBRARY
-        NAMES ascendcl
-        HINTS ${_ascend_hints}
-        PATH_SUFFIXES lib64 runtime/lib64 acllib/lib64 aarch64-linux/lib64 x86_64-linux/lib64
-    )
+    if(_infer_backend_upper STREQUAL "ASCEND")
+        set(ASCEND_CANN_PATH "" CACHE PATH
+            "Path to Ascend CANN toolkit root (e.g. /usr/local/Ascend/ascend-toolkit/latest)"
+        )
+        set(_ascend_hints)
+        if(ASCEND_CANN_PATH)
+            list(APPEND _ascend_hints "${ASCEND_CANN_PATH}")
+        endif()
+        if(DEFINED ENV{ASCEND_TOOLKIT_HOME} AND NOT "$ENV{ASCEND_TOOLKIT_HOME}" STREQUAL "")
+            list(APPEND _ascend_hints "$ENV{ASCEND_TOOLKIT_HOME}")
+        endif()
+        if(DEFINED ENV{ASCEND_HOME_PATH} AND NOT "$ENV{ASCEND_HOME_PATH}" STREQUAL "")
+            list(APPEND _ascend_hints "$ENV{ASCEND_HOME_PATH}")
+        endif()
+        list(APPEND _ascend_hints
+            "/usr/local/Ascend/ascend-toolkit/latest"
+            "$ENV{HOME}/Ascend/ascend-toolkit/latest"
+        )
 
-    if(NOT ASCENDCL_INCLUDE_DIR OR NOT ASCENDCL_LIBRARY)
+        find_path(ASCENDCL_INCLUDE_DIR
+            NAMES acl/acl.h
+            HINTS ${_ascend_hints}
+            PATH_SUFFIXES include runtime/include acllib/include
+        )
+        find_library(ASCENDCL_LIBRARY
+            NAMES ascendcl
+            HINTS ${_ascend_hints}
+            PATH_SUFFIXES lib64 runtime/lib64 acllib/lib64 aarch64-linux/lib64 x86_64-linux/lib64
+        )
+
+        if(NOT ASCENDCL_INCLUDE_DIR OR NOT ASCENDCL_LIBRARY)
+            message(FATAL_ERROR
+                "AscendCL (acl/acl.h + libascendcl.so) not found. "
+                "Source CANN set_env.sh or pass -DASCEND_CANN_PATH=/usr/local/Ascend/ascend-toolkit/latest."
+            )
+        endif()
+
+        get_filename_component(ASCENDCL_LIBRARY_DIR "${ASCENDCL_LIBRARY}" DIRECTORY)
+        list(APPEND _backend_rpaths "${ASCENDCL_LIBRARY_DIR}")
+
+        add_library(AscendCL::ascendcl UNKNOWN IMPORTED)
+        set_target_properties(AscendCL::ascendcl PROPERTIES
+            IMPORTED_LOCATION "${ASCENDCL_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${ASCENDCL_INCLUDE_DIR}"
+        )
+
+        add_library(infer_backend STATIC
+            backend/InferBackend.hpp
+            backend/AscendBackend.cpp
+        )
+        target_include_directories(infer_backend
+            PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}"
+            PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/backend"
+        )
+        target_link_libraries(infer_backend PRIVATE
+            AscendCL::ascendcl
+            Threads::Threads
+        )
+    elseif(_infer_backend_upper STREQUAL "ONNX" OR _infer_backend_upper STREQUAL "ORT")
+        set(ONNXRUNTIME_ROOT "" CACHE PATH
+            "Path to ONNX Runtime root (e.g. /opt/onnxruntime-linux-x64-gpu-1.21.0)"
+        )
+        set(_ort_hints)
+        if(ONNXRUNTIME_ROOT)
+            list(APPEND _ort_hints "${ONNXRUNTIME_ROOT}")
+        endif()
+        if(DEFINED ENV{ONNXRUNTIME_ROOT} AND NOT "$ENV{ONNXRUNTIME_ROOT}" STREQUAL "")
+            list(APPEND _ort_hints "$ENV{ONNXRUNTIME_ROOT}")
+        endif()
+        if(DEFINED ENV{ORT_ROOT} AND NOT "$ENV{ORT_ROOT}" STREQUAL "")
+            list(APPEND _ort_hints "$ENV{ORT_ROOT}")
+        endif()
+        list(APPEND _ort_hints
+            "/opt/onnxruntime"
+        )
+
+        find_path(ONNXRUNTIME_INCLUDE_DIR
+            NAMES onnxruntime_cxx_api.h
+            HINTS ${_ort_hints}
+            PATH_SUFFIXES
+                include
+                include/onnxruntime
+                include/onnxruntime/core/session
+                onnxruntime
+                onnxruntime/core/session
+        )
+        find_library(ONNXRUNTIME_LIBRARY
+            NAMES onnxruntime
+            HINTS ${_ort_hints}
+            PATH_SUFFIXES
+                lib
+                lib64
+                lib/x86_64-linux-gnu
+                lib/aarch64-linux-gnu
+        )
+
+        if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
+            message(FATAL_ERROR
+                "ONNX Runtime C++ SDK (onnxruntime_cxx_api.h + libonnxruntime.so) not found. "
+                "Install libonnxruntime-dev (e.g. sudo apt install libonnxruntime-dev) "
+                "or pass -DONNXRUNTIME_ROOT=/path/to/onnxruntime-linux-x64-..."
+            )
+        endif()
+
+        get_filename_component(ONNXRUNTIME_LIBRARY_DIR "${ONNXRUNTIME_LIBRARY}" DIRECTORY)
+        list(APPEND _backend_rpaths "${ONNXRUNTIME_LIBRARY_DIR}")
+
+        add_library(OnnxRuntime::onnxruntime UNKNOWN IMPORTED)
+        set_target_properties(OnnxRuntime::onnxruntime PROPERTIES
+            IMPORTED_LOCATION "${ONNXRUNTIME_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
+        )
+
+        add_library(infer_backend STATIC
+            backend/InferBackend.hpp
+            backend/OnnxBackend.cpp
+        )
+        target_include_directories(infer_backend
+            PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}"
+            PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/backend"
+        )
+        target_link_libraries(infer_backend PRIVATE
+            OnnxRuntime::onnxruntime
+            Threads::Threads
+        )
+    else()
         message(FATAL_ERROR
-            "AscendCL (acl/acl.h + libascendcl.so) not found. "
-            "Source CANN set_env.sh or pass -DASCEND_CANN_PATH=/usr/local/Ascend/ascend-toolkit/latest."
+            "Unsupported INFER_BACKEND='${INFER_BACKEND}'. Supported values: ASCEND, ONNX"
         )
     endif()
-
-    get_filename_component(ASCENDCL_LIBRARY_DIR "${ASCENDCL_LIBRARY}" DIRECTORY)
-
-    add_library(AscendCL::ascendcl UNKNOWN IMPORTED)
-    set_target_properties(AscendCL::ascendcl PROPERTIES
-        IMPORTED_LOCATION "${ASCENDCL_LIBRARY}"
-        INTERFACE_INCLUDE_DIRECTORIES "${ASCENDCL_INCLUDE_DIR}"
-    )
 
     # ---------- Client executable ----------
     add_executable(mahjongCalculater
@@ -77,9 +171,9 @@ if(BUILD_CLIENT)
     )
     target_include_directories(mahjongCalculater PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(mahjongCalculater PRIVATE
+        infer_backend
         yolo_preprocess
         yolo_decode
-        AscendCL::ascendcl
     )
 
     if(TARGET opencv_core AND TARGET opencv_imgproc AND TARGET opencv_videoio AND TARGET opencv_highgui)
@@ -97,7 +191,9 @@ if(BUILD_CLIENT)
         target_link_libraries(mahjongCalculater PRIVATE ${OpenCV_LIBS})
     endif()
 
-    set_target_properties(mahjongCalculater PROPERTIES
-        BUILD_RPATH "${ASCENDCL_LIBRARY_DIR}"
-    )
+    if(_backend_rpaths)
+        set_target_properties(mahjongCalculater PROPERTIES
+            BUILD_RPATH "${_backend_rpaths}"
+        )
+    endif()
 endif()
