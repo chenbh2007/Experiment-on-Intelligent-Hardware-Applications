@@ -22,12 +22,48 @@ width = 512
 height = 512
 
 [YOLO]
-base = 16
-p_channel = 512
-num_bottleneck = 1
-enable_shortcut = true
+in_channels = 3
+loc_channels = 7
+
+[YOLO.backbone]
+stem_channels = 32
+# 依次对应 c2f2(P2), c2f3(P3), c2f4(P4), c2f5(P5)
+stage_channels = [64, 128, 256, 512]
+# 以下参数支持写单个值（4 个 stage 共用）或长度为 4 的数组（逐 stage 独立配置）
+num_bottleneck = [1, 2, 2, 1]
 r_C2f = 0.5
 r_bottleneck = 0.5
+p_bottleneck = 1
+shortcut = true
+
+[YOLO.neck]
+# P3, P4, P5 三个尺度的通道数（支持单个整数表示等宽，或长度为 3 的数组表示金字塔不等宽）
+channels = [128, 256, 512]
+
+[YOLO.neck.fpn]
+# 以下参数支持写单个值（c3/c4 共用）或长度为 2 的数组 [c3, c4]
+num_bottleneck = 1
+r_C2f = 0.5
+r_bottleneck = 0.5
+p_bottleneck = 1
+shortcut = false
+
+[YOLO.neck.pan]
+# 以下参数支持写单个值（c3/c4 共用）或长度为 2 的数组 [c3, c4]
+num_bottleneck = 1
+r_C2f = 0.5
+r_bottleneck = 0.5
+p_bottleneck = 1
+shortcut = false
+
+[YOLO.head.locate]
+# P3, P4, P5 隐藏通道：可写单个整数、长度为 3 的数组；填 0 或省略时按 neck.channels * hidden_ratio 计算
+hidden_channels = [64, 128, 128]
+hidden_ratio = 0.5
+
+[YOLO.head.classify]
+hidden_channels = [128, 192, 256]
+hidden_ratio = 0.5
 
 [model]
 # state_file 已存在时自动加载，best_state_file 保存验证得分最高的权重。

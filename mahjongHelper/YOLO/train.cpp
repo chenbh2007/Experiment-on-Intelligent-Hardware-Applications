@@ -4,6 +4,7 @@
 #include "preprocess.hpp"
 
 #include <opencv2/imgproc.hpp>
+#include <array>
 #include <csignal>
 #include <iostream>
 #include <numbers>
@@ -12,6 +13,7 @@
 #include <iomanip>
 #include <algorithm>
 #include <numeric>
+#include <stdexcept>
 
 static volatile sig_atomic_t is_running=1;
 void handler(int sig){
@@ -301,6 +303,205 @@ std::ofstream open_tsv(const std::filesystem::path &p,const std::string &header)
     return ofs;
 }
 
+/// Parse a TOML node as either a scalar (broadcast to N elements) or an N-element array.
+template <typename T, size_t N>
+std::array<T, N> parseScalarOrArray(const toml::node_view<const toml::node>& node,
+                                    const std::array<T, N>& defaults,
+                                    const std::string& fieldName) {
+    if (!node) {
+        return defaults;
+    }
+    if (const auto* arr = node.as_array()) {
+        if (arr->size() != N) {
+            throw std::runtime_error(
+                fieldName + " expected array of length " + std::to_string(N) +
+                ", got " + std::to_string(arr->size()));
+        }
+        std::array<T, N> out{};
+        for (size_t i = 0; i < N; ++i) {
+            const auto v = (*arr)[i].value<T>();
+            if (!v.has_value()) {
+                throw std::runtime_error(
+                    fieldName + "[" + std::to_string(i) + "] has invalid type");
+            }
+            out[i] = *v;
+        }
+        return out;
+    }
+    const auto scalar = node.value<T>();
+    if (!scalar.has_value()) {
+        throw std::runtime_error(
+            fieldName + " expected scalar or array of length " +
+            std::to_string(N));
+    }
+    std::array<T, N> out{};
+    out.fill(*scalar);
+    return out;
+}
+
+/// Parse an FPN or PAN branch (c3/c4 share scalar values or specify 2-element arrays [c3, c4]).
+yolo::NeckBranchConfig parseNeckBranch(const toml::node_view<const toml::node>& tbl,
+                                       const yolo::NeckBranchConfig& defaults,
+                                       const std::string& prefix) {
+    yolo::NeckBranchConfig branch = defaults;
+    if (!tbl) {
+        return branch;
+    }
+    const auto numBottleneck = parseScalarOrArray<int, 2>(
+        tbl["num_bottleneck"],
+        {defaults.c3.num_bottleneck, defaults.c4.num_bottleneck},
+        prefix + ".num_bottleneck");
+    const auto rC2f = parseScalarOrArray<float, 2>(
+        tbl["r_C2f"], {defaults.c3.r_C2f, defaults.c4.r_C2f}, prefix + ".r_C2f");
+    const auto rBottleneck = parseScalarOrArray<float, 2>(
+        tbl["r_bottleneck"],
+        {defaults.c3.r_bottleneck, defaults.c4.r_bottleneck},
+        prefix + ".r_bottleneck");
+    const auto pBottleneck = parseScalarOrArray<int, 2>(
+        tbl["p_bottleneck"],
+        {defaults.c3.p_bottleneck, defaults.c4.p_bottleneck},
+        prefix + ".p_bottleneck");
+    const auto shortcut = parseScalarOrArray<bool, 2>(
+        tbl["shortcut"],
+        {defaults.c3.shortcut, defaults.c4.shortcut},
+        prefix + ".shortcut");
+
+    branch.c3.num_bottleneck = numBottleneck[0];
+    branch.c4.num_bottleneck = numBottleneck[1];
+    branch.c3.r_C2f = rC2f[0];
+    branch.c4.r_C2f = rC2f[1];
+    branch.c3.r_bottleneck = rBottleneck[0];
+    branch.c4.r_bottleneck = rBottleneck[1];
+    branch.c3.p_bottleneck = pBottleneck[0];
+    branch.c4.p_bottleneck = pBottleneck[1];
+    branch.c3.shortcut = shortcut[0];
+    branch.c4.shortcut = shortcut[1];
+    return branch;
+}
+
+/// Parse LocateHead or ClassifyHead hidden channel configuration for {P3, P4, P5}.
+yolo::HeadBranchConfig parseHeadBranch(const toml::node_view<const toml::node>& tbl,
+                                       const yolo::HeadBranchConfig& defaults,
+                                       const std::string& prefix) {
+    yolo::HeadBranchConfig branch = defaults;
+    if (!tbl) {
+        return branch;
+    }
+    if (const auto ratioNode = tbl["hidden_ratio"]) {
+        const auto ratio = ratioNode.value<float>();
+        if (!ratio.has_value()) {
+            throw std::runtime_error(prefix + ".hidden_ratio has invalid type");
+        }
+        branch.hidden_ratio = *ratio;
+    }
+    branch.hidden_channels = parseScalarOrArray<int, 3>(
+        tbl["hidden_channels"], defaults.hidden_channels, prefix + ".hidden_channels");
+    return branch;
+}
+
+/// Build a v2 YOLOConfig from the parsed TOML table, falling back to struct defaults.
+yolo::YOLOConfig parseYoloConfig(const toml::table& config, int num_class) {
+    yolo::YOLOConfig cfg;
+    const auto yoloTbl = config["YOLO"];
+    if (yoloTbl) {
+        if (const auto inChNode = yoloTbl["in_channels"]) {
+            const auto inCh = inChNode.value<int>();
+            if (!inCh.has_value()) {
+                throw std::runtime_error("YOLO.in_channels has invalid type");
+            }
+            cfg.backbone.in_channels = *inCh;
+        }
+        if (const auto locChNode = yoloTbl["loc_channels"]) {
+            const auto locCh = locChNode.value<int>();
+            if (!locCh.has_value()) {
+                throw std::runtime_error("YOLO.loc_channels has invalid type");
+            }
+            cfg.head.loc_channels = *locCh;
+        }
+
+        if (const auto bbTbl = yoloTbl["backbone"]) {
+            if (const auto stemNode = bbTbl["stem_channels"]) {
+                const auto stem = stemNode.value<int>();
+                if (!stem.has_value()) {
+                    throw std::runtime_error(
+                        "YOLO.backbone.stem_channels has invalid type");
+                }
+                cfg.backbone.stem_channels = *stem;
+            }
+            const auto stageCh = parseScalarOrArray<int, 4>(
+                bbTbl["stage_channels"],
+                {cfg.backbone.stages[0].out_channels,
+                 cfg.backbone.stages[1].out_channels,
+                 cfg.backbone.stages[2].out_channels,
+                 cfg.backbone.stages[3].out_channels},
+                "YOLO.backbone.stage_channels");
+            const auto numBn = parseScalarOrArray<int, 4>(
+                bbTbl["num_bottleneck"],
+                {cfg.backbone.stages[0].c2f.num_bottleneck,
+                 cfg.backbone.stages[1].c2f.num_bottleneck,
+                 cfg.backbone.stages[2].c2f.num_bottleneck,
+                 cfg.backbone.stages[3].c2f.num_bottleneck},
+                "YOLO.backbone.num_bottleneck");
+            const auto rC2f = parseScalarOrArray<float, 4>(
+                bbTbl["r_C2f"],
+                {cfg.backbone.stages[0].c2f.r_C2f,
+                 cfg.backbone.stages[1].c2f.r_C2f,
+                 cfg.backbone.stages[2].c2f.r_C2f,
+                 cfg.backbone.stages[3].c2f.r_C2f},
+                "YOLO.backbone.r_C2f");
+            const auto rBn = parseScalarOrArray<float, 4>(
+                bbTbl["r_bottleneck"],
+                {cfg.backbone.stages[0].c2f.r_bottleneck,
+                 cfg.backbone.stages[1].c2f.r_bottleneck,
+                 cfg.backbone.stages[2].c2f.r_bottleneck,
+                 cfg.backbone.stages[3].c2f.r_bottleneck},
+                "YOLO.backbone.r_bottleneck");
+            const auto pBn = parseScalarOrArray<int, 4>(
+                bbTbl["p_bottleneck"],
+                {cfg.backbone.stages[0].c2f.p_bottleneck,
+                 cfg.backbone.stages[1].c2f.p_bottleneck,
+                 cfg.backbone.stages[2].c2f.p_bottleneck,
+                 cfg.backbone.stages[3].c2f.p_bottleneck},
+                "YOLO.backbone.p_bottleneck");
+            const auto shortcut = parseScalarOrArray<bool, 4>(
+                bbTbl["shortcut"],
+                {cfg.backbone.stages[0].c2f.shortcut,
+                 cfg.backbone.stages[1].c2f.shortcut,
+                 cfg.backbone.stages[2].c2f.shortcut,
+                 cfg.backbone.stages[3].c2f.shortcut},
+                "YOLO.backbone.shortcut");
+
+            for (size_t i = 0; i < 4; ++i) {
+                cfg.backbone.stages[i].out_channels = stageCh[i];
+                cfg.backbone.stages[i].c2f.num_bottleneck = numBn[i];
+                cfg.backbone.stages[i].c2f.r_C2f = rC2f[i];
+                cfg.backbone.stages[i].c2f.r_bottleneck = rBn[i];
+                cfg.backbone.stages[i].c2f.p_bottleneck = pBn[i];
+                cfg.backbone.stages[i].c2f.shortcut = shortcut[i];
+            }
+        }
+
+        if (const auto neckTbl = yoloTbl["neck"]) {
+            cfg.neck.channels = parseScalarOrArray<int, 3>(
+                neckTbl["channels"], cfg.neck.channels, "YOLO.neck.channels");
+            cfg.neck.fpn =
+                parseNeckBranch(neckTbl["fpn"], cfg.neck.fpn, "YOLO.neck.fpn");
+            cfg.neck.pan =
+                parseNeckBranch(neckTbl["pan"], cfg.neck.pan, "YOLO.neck.pan");
+        }
+
+        if (const auto headTbl = yoloTbl["head"]) {
+            cfg.head.locate = parseHeadBranch(
+                headTbl["locate"], cfg.head.locate, "YOLO.head.locate");
+            cfg.head.classify = parseHeadBranch(
+                headTbl["classify"], cfg.head.classify, "YOLO.head.classify");
+        }
+    }
+
+    cfg.head.num_classes = num_class;
+    return cfg;
+}
+
 int main(int argc,char **argv){
     std::signal(SIGINT,handler);
     if (argc<2){
@@ -321,15 +522,9 @@ int main(int argc,char **argv){
         return -1;
     }
 
-    
-    int num_bottleneck=config["YOLO"]["num_bottleneck"].value_or(1);
-    int base=config["YOLO"]["base"].value_or(64);
-    int p_channel=config["YOLO"]["p_channel"].value_or(64*32);
-    bool enable_shortcut=config["YOLO"]["enable_shortcut"].value_or(true);
-    float r_bottleneck=config["YOLO"]["r_bottleneck"].value_or(2.0f);
-    float r_C2f=config["YOLO"]["r_C2f"].value_or(2.0f);
-    int num_class=yolo::gesture_classes.size();
-    auto Net=std::make_shared<yolo::YOLO>(3,num_class,base,p_channel,r_C2f,r_bottleneck,num_bottleneck,enable_shortcut);
+    const int num_class = static_cast<int>(yolo::gesture_classes.size());
+    const auto yolo_cfg = parseYoloConfig(config, num_class);
+    auto Net = std::make_shared<yolo::YOLO>(yolo_cfg);
 
     std::string state_file=config["model"]["state_file"].value_or("state.pt");
     std::string best_state_file=config["model"]["best_state_file"].value_or("best.pt");
