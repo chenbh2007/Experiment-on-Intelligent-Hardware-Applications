@@ -9,8 +9,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(BUILD_CLIENT     "Build mahjong client (mahjongCalculater)" ON)
 option(BUILD_PREPROCESS "Build YOLO preprocessing & label map library (yolo_preprocess)" ON)
 option(BUILD_DECODE     "Build YOLO OBB decode/NMS library (yolo_decode)" ON)
-option(BUILD_ENHANCE    "Build YOLO dataset augmentation tool (enhanceData)" OFF)
-option(BUILD_TRAIN      "Build LibTorch training executable in YOLO/ (train)" OFF)
+option(BUILD_ENHANCE          "Build YOLO dataset augmentation tool (enhanceData)" OFF)
+option(BUILD_TRAIN            "Build LibTorch training executable in YOLO/ (train)" OFF)
+option(BUILD_CALCULATOR       "Build Riichi Mahjong scoring library (mahjong_calculator)" ON)
+option(BUILD_CALCULATOR_TESTS "Build calculator unit tests (test_calculator)" OFF)
 
 set(INFER_BACKEND "ASCEND" CACHE STRING "Inference backend implementation (ASCEND, ONNX)")
 set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX)
@@ -21,6 +23,9 @@ if(BUILD_CLIENT)
 endif()
 
 add_subdirectory(YOLO)
+if(BUILD_CALCULATOR)
+    add_subdirectory(calculator)
+endif()
 
 if(BUILD_CLIENT)
     # ---------- OpenCV for client ----------

@@ -112,6 +112,10 @@ int main(int argc, char** argv) {
         }
         vstream.set(cv::CAP_PROP_BUFFERSIZE, 1);
 
+        cv::VideoWriter writer;
+        double fps=vstream.get(cv::CAP_PROP_FPS);
+        if (fps<=1.0||fps>120.0) fps=30.0;
+
         std::vector<float> inputBuf(inBytes / sizeof(float));
         std::vector<std::vector<float>> outputs;
         std::vector<std::vector<float>> loc_pic(numHeads);
@@ -123,6 +127,13 @@ int main(int argc, char** argv) {
             vstream >> raw;
             if (raw.empty()) {
                 continue;
+            }
+            
+            if (!writer.isOpened()){
+                const int fourcc=cv::VideoWriter::fourcc('m','p','4','v');
+                if (!writer.open("result.mp4",fourcc,fps,raw.size(),true)){
+                    throw std::runtime_error("Failed to open VideoWriter");
+                }
             }
 
             const double scale =
@@ -171,11 +182,13 @@ int main(int argc, char** argv) {
             }
 
             cv::imshow("result", raw);
+            writer.write(raw);
             if (cv::waitKey(10) == 27) {
                 break;
             }
         }
 
+        writer.release();
         cv::destroyAllWindows();
         vstream.release();
     } catch (const std::exception& e) {
