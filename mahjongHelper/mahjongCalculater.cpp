@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
             }
 
             const std::vector<yolo::obb> boxes = yolo::get_boxes(
-                loc_pic, cls_pic, step, 0.4f, p_w, p_h, numClass);
+                loc_pic, cls_pic, step, 0.5f, p_w, p_h, numClass);
             const std::vector<size_t> idx = yolo::nms(boxes, 0.5f);
 
             mahjongROI::ROIContext rois;
