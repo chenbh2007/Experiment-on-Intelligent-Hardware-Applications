@@ -136,4 +136,19 @@ if(BUILD_TRAIN)
     target_link_libraries(train PRIVATE yolo_train_common)
     yolo_link_opencv(train PRIVATE imgproc)
     target_precompile_headers(train REUSE_FROM yolo_train_common)
+
+    add_executable(finetune
+        finetune.cpp
+        toml.hpp
+    )
+    target_link_libraries(finetune PRIVATE yolo_train_common)
+    yolo_link_opencv(finetune PRIVATE imgproc)
+    target_precompile_headers(finetune REUSE_FROM yolo_train_common)
+
+    add_executable(expand_head
+        expand_head.cpp
+        toml.hpp
+    )
+    target_link_libraries(expand_head PRIVATE yolo_train_common)
+    target_precompile_headers(expand_head REUSE_FROM yolo_train_common)
 endif()

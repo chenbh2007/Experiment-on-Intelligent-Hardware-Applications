@@ -198,11 +198,10 @@ if(BUILD_CLIENT)
         )
     endif()
 
-    # ---------- Client executable ----------
+    # ---------- Client executables ----------
     add_executable(mahjongCalculater
         mahjongCalculater.cpp
     )
-    target_include_directories(mahjongCalculater PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(mahjongCalculater PRIVATE
         infer_backend
         yolo_preprocess
@@ -211,24 +210,35 @@ if(BUILD_CLIENT)
         mahjong_calculator
     )
 
-    if(TARGET opencv_core AND TARGET opencv_imgproc AND TARGET opencv_videoio AND TARGET opencv_highgui)
-        target_link_libraries(mahjongCalculater PRIVATE
-            opencv_core
-            opencv_imgproc
-            opencv_videoio
-            opencv_highgui
-        )
-        if(TARGET opencv_imgcodecs)
-            target_link_libraries(mahjongCalculater PRIVATE opencv_imgcodecs)
-        endif()
-    else()
-        target_include_directories(mahjongCalculater PRIVATE ${OpenCV_INCLUDE_DIRS})
-        target_link_libraries(mahjongCalculater PRIVATE ${OpenCV_LIBS})
-    endif()
+    add_executable(prelabel_video
+        prelabel_video.cpp
+    )
+    target_link_libraries(prelabel_video PRIVATE
+        infer_backend
+        yolo_preprocess
+        yolo_decode
+    )
 
-    if(_backend_rpaths)
-        set_target_properties(mahjongCalculater PROPERTIES
-            BUILD_RPATH "${_backend_rpaths}"
-        )
-    endif()
+    foreach(_client_target IN ITEMS mahjongCalculater prelabel_video)
+        target_include_directories(${_client_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        if(TARGET opencv_core AND TARGET opencv_imgproc AND TARGET opencv_videoio AND TARGET opencv_highgui)
+            target_link_libraries(${_client_target} PRIVATE
+                opencv_core
+                opencv_imgproc
+                opencv_videoio
+                opencv_highgui
+            )
+            if(TARGET opencv_imgcodecs)
+                target_link_libraries(${_client_target} PRIVATE opencv_imgcodecs)
+            endif()
+        else()
+            target_include_directories(${_client_target} PRIVATE ${OpenCV_INCLUDE_DIRS})
+            target_link_libraries(${_client_target} PRIVATE ${OpenCV_LIBS})
+        endif()
+        if(_backend_rpaths)
+            set_target_properties(${_client_target} PROPERTIES
+                BUILD_RPATH "${_backend_rpaths}"
+            )
+        endif()
+    endforeach()
 endif()
