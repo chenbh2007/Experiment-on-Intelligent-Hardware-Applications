@@ -4,6 +4,7 @@ project(mahjongHelper LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Top-level build switches: default to board client + LibTorch-free YOLO libraries.
 option(BUILD_CLIENT     "Build mahjong client (mahjongCalculater)" ON)
@@ -13,6 +14,8 @@ option(BUILD_ENHANCE          "Build YOLO dataset augmentation tool (enhanceData
 option(BUILD_TRAIN            "Build LibTorch training executable in YOLO/ (train)" OFF)
 option(BUILD_CALCULATOR       "Build Riichi Mahjong scoring library (mahjong_calculator)" ON)
 option(BUILD_CALCULATOR_TESTS "Build calculator unit tests (test_calculator)" OFF)
+option(BUILD_ROI              "Build ROI grouping library (detect_roi)" ON)
+option(BUILD_ROI_TESTS        "Build detectROI unit tests (test_detect_roi)" OFF)
 
 set(INFER_BACKEND "ASCEND" CACHE STRING "Inference backend implementation (ASCEND, ONNX)")
 set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX)
@@ -20,11 +23,36 @@ set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX)
 if(BUILD_CLIENT)
     set(BUILD_PREPROCESS ON CACHE BOOL "Required by mahjongCalculater" FORCE)
     set(BUILD_DECODE     ON CACHE BOOL "Required by mahjongCalculater" FORCE)
+    set(BUILD_CALCULATOR ON CACHE BOOL "Required by mahjongCalculater" FORCE)
+    set(BUILD_ROI        ON CACHE BOOL "Required by mahjongCalculater" FORCE)
+endif()
+if(BUILD_ROI_TESTS)
+    set(BUILD_ROI        ON CACHE BOOL "Required by test_detect_roi" FORCE)
+endif()
+if(BUILD_ROI)
+    set(BUILD_DECODE     ON CACHE BOOL "Required by detect_roi" FORCE)
+    set(BUILD_CALCULATOR ON CACHE BOOL "Required by detect_roi" FORCE)
 endif()
 
 add_subdirectory(YOLO)
 if(BUILD_CALCULATOR)
     add_subdirectory(calculator)
+endif()
+
+if(BUILD_ROI)
+    add_library(detect_roi STATIC
+        detectROI.hpp
+        detectROI.cpp
+    )
+    target_include_directories(detect_roi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(detect_roi PUBLIC yolo_decode mahjong_calculator)
+
+    if(BUILD_ROI_TESTS)
+        add_executable(test_detect_roi
+            test_detect_roi.cpp
+        )
+        target_link_libraries(test_detect_roi PRIVATE detect_roi)
+    endif()
 endif()
 
 if(BUILD_CLIENT)
@@ -179,6 +207,8 @@ if(BUILD_CLIENT)
         infer_backend
         yolo_preprocess
         yolo_decode
+        detect_roi
+        mahjong_calculator
     )
 
     if(TARGET opencv_core AND TARGET opencv_imgproc AND TARGET opencv_videoio AND TARGET opencv_highgui)

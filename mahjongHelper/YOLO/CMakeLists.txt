@@ -4,6 +4,7 @@ project(mahjong_yolo LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Standalone YOLO module switches (parent CMakeLists.txt can pre-set these cache options).
 option(BUILD_PREPROCESS "Build LibTorch-free preprocessing & label map library (yolo_preprocess)" ON)

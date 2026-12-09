@@ -1,4 +1,6 @@
 #include "YOLO/decode.hpp"
+#include "detectROI.hpp"
+#include "calculator/calculator.hpp"
 #include "YOLO/preprocess.hpp"
 #include "backend/InferBackend.hpp"
 
@@ -10,10 +12,16 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <iterator>
 
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
+
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <linux/i2c-dev.h>
+#include <linux/i2c.h>
 
 namespace {
 
@@ -41,6 +49,7 @@ int main(int argc, char** argv) {
             std::cerr << "Failed to parse data.yml." << std::endl;
             return -1;
         }
+        mahjongROI::init_label_map(yolo::gesture_classes_dict);
 
         infer::InferBackend backend;
         backend.init(argv[1]);
@@ -100,8 +109,9 @@ int main(int argc, char** argv) {
             step.push_back(static_cast<int>(w / locShape[3]));
         }
 
+        const bool isVideoFile = (argc >= 4);
         cv::VideoCapture vstream;
-        if (argc >= 4) {
+        if (isVideoFile) {
             vstream.open(argv[3]);
         } else {
             vstream.open(kDefaultCamera);
@@ -122,10 +132,21 @@ int main(int argc, char** argv) {
         std::vector<std::vector<float>> cls_pic(numHeads);
 
         cv::namedWindow("result", cv::WINDOW_AUTOSIZE);
+        agariCalculator::AgariContext status;
+        status.is_tsumo=true;
         while (is_running) {
+            status.hais.clear();
+            status.fuuros.clear();
+            status.agari_hai=agariCalculator::hai{};
+            status.dora_indicators.clear();
+            status.uradora_indicators.clear();
+            status.akadora_count=0;
             cv::Mat raw;
             vstream >> raw;
             if (raw.empty()) {
+                if (isVideoFile) {
+                    break;
+                }
                 continue;
             }
             
@@ -149,36 +170,200 @@ int main(int argc, char** argv) {
             }
 
             const std::vector<yolo::obb> boxes = yolo::get_boxes(
-                loc_pic, cls_pic, step, 0.7f, p_w, p_h, numClass);
+                loc_pic, cls_pic, step, 0.4f, p_w, p_h, numClass);
             const std::vector<size_t> idx = yolo::nms(boxes, 0.5f);
 
+            mahjongROI::ROIContext rois;
+
             for (size_t i = 0; i < idx.size(); ++i) {
-                const size_t id = idx[i];
-                cv::Rect bbox = boxes[id].box.boundingRect();
-                const float conf = std::sqrt(boxes[id].conf);
-                const int64_t label = boxes[id].label;
+                rois.add(boxes[idx[i]]);
+            }
 
-                bbox.x = static_cast<int>(bbox.x / scale);
-                bbox.y = static_cast<int>(bbox.y / scale);
-                bbox.width = static_cast<int>(bbox.width / scale);
-                bbox.height = static_cast<int>(bbox.height / scale);
-                cv::rectangle(
-                    raw, bbox, cv::Scalar(0, 255 * conf, 255 * (1 - conf)));
+            const size_t n_rois = rois.size();
+            std::vector<bool> is_fuuro_group(n_rois, false);
+            size_t hand_group_idx = 0;
+            bool have_hand_group=false;
+            float max_hand_y = -1.0f;
 
-                const cv::Point2f center = boxes[id].box.center;
-                const auto it = yolo::gesture_classes_dict.find(label);
-                const std::string labelText =
-                    (it != yolo::gesture_classes_dict.end())
-                        ? it->second
-                        : std::to_string(label);
-                cv::putText(
-                    raw,
-                    labelText,
-                    cv::Point(static_cast<int>(center.x / scale),
-                              static_cast<int>(center.y / scale)),
-                    cv::FONT_HERSHEY_PLAIN,
-                    1.5,
-                    cv::Scalar(0, 0, 255));
+            for (size_t i = 0; i < n_rois; ++i) {
+                if (rois.find(i, mahjongROI::TFind::group) != i) {
+                    continue;
+                }
+
+                auto tmp_fuuro=rois.convertTo_fuuro(i);
+                if (!tmp_fuuro.empty()) {
+                    is_fuuro_group[i] = true;
+                    status.fuuros.insert(status.fuuros.end(),
+                            std::make_move_iterator(tmp_fuuro.begin()),
+                            std::make_move_iterator(tmp_fuuro.end()));
+                    for (auto &index:rois.get_slice_index(i,mahjongROI::TFind::group)){
+                        auto hai=yolo::gesture_classes_dict.find(rois.get(index).label);
+                        if (hai!=yolo::gesture_classes_dict.end()){
+                            if (hai->second[0]=='0')
+                                status.akadora_count++;
+                        }
+                    }
+                    continue;
+                }
+
+                std::optional<agariCalculator::hai> agari_hai;
+                auto tmp_hand_hais=rois.convertTo_hand_hais(i,&agari_hai);
+                if (!tmp_hand_hais.empty()) {
+                    const auto index =
+                        rois.get_slice_index(i, mahjongROI::TFind::group);
+                    float sum_y = 0.0f;
+                    for (size_t tile_idx : index) {
+                        sum_y += rois.get(tile_idx).box.center.y;
+                    }
+                    const float avg_y =
+                        sum_y / static_cast<float>(index.size());
+                    if (avg_y > max_hand_y) {
+                        max_hand_y = avg_y;
+                        if (have_hand_group&&status.hais.size()==2){
+                            auto dora_index=rois.get_slice_index(hand_group_idx,mahjongROI::TFind::group);
+                            auto box1=rois.get(dora_index[0]);
+                            auto box2=rois.get(dora_index[1]);
+                            if (box1.box.center.x+box1.box.center.y<box2.box.center.x+box2.box.center.y){
+                                auto dora=mahjongROI::label_map.find(box1.label);
+                                auto ura=mahjongROI::label_map.find(box2.label);
+                                if (dora!=mahjongROI::label_map.end()) status.dora_indicators.push_back(dora->second);
+                                if (ura!=mahjongROI::label_map.end()) status.uradora_indicators.push_back(ura->second);
+                            }
+                            else{
+                                auto ura=mahjongROI::label_map.find(box1.label);
+                                auto dora=mahjongROI::label_map.find(box2.label);
+                                if (dora!=mahjongROI::label_map.end()) status.dora_indicators.push_back(dora->second);
+                                if (ura!=mahjongROI::label_map.end()) status.uradora_indicators.push_back(ura->second);
+                            }
+                        }
+                        hand_group_idx = i;
+                        status.hais=std::move(tmp_hand_hais);
+                        if (agari_hai.has_value()){
+                            status.agari_hai=agari_hai.value();
+                        }
+                        else{
+                            auto agari=mahjongROI::label_map.find(rois.get(i).label);
+                            if (agari!=mahjongROI::label_map.end())
+                                status.agari_hai=agari->second;
+                        }
+                        have_hand_group=true;
+                        continue;
+                    }
+                    have_hand_group=true;
+                }
+                auto index=rois.get_slice_index(i,mahjongROI::TFind::group);
+                if (index.size()==1){
+                    auto dora=mahjongROI::label_map.find(rois.get(index[0]).label);
+                    if (dora!=mahjongROI::label_map.end())
+                        status.dora_indicators.push_back(dora->second);
+                }
+                if (index.size()==2){
+                    auto box1=rois.get(index[0]);
+                    auto box2=rois.get(index[1]);
+                    if (box1.box.center.x+box1.box.center.y<box2.box.center.x+box2.box.center.y){
+                        auto dora=mahjongROI::label_map.find(box1.label);
+                        auto ura=mahjongROI::label_map.find(box2.label);
+                        if (dora!=mahjongROI::label_map.end()) status.dora_indicators.push_back(dora->second);
+                            else 
+                                if (ura!=mahjongROI::label_map.end()) status.dora_indicators.push_back(ura->second);
+                        if (dora!=mahjongROI::label_map.end()&&ura!=mahjongROI::label_map.end()) status.uradora_indicators.push_back(ura->second);
+                    }
+                    else{
+                        auto ura=mahjongROI::label_map.find(box1.label);
+                        auto dora=mahjongROI::label_map.find(box2.label);
+                        if (dora!=mahjongROI::label_map.end()) status.dora_indicators.push_back(dora->second);
+                            else 
+                                if (ura!=mahjongROI::label_map.end()) status.dora_indicators.push_back(ura->second);
+                        if (dora!=mahjongROI::label_map.end()&&ura!=mahjongROI::label_map.end()) status.uradora_indicators.push_back(ura->second);
+                    }
+                }
+            }
+            if (have_hand_group)
+                for (auto &index:rois.get_slice_index(hand_group_idx,mahjongROI::TFind::group)){
+                    auto hai=yolo::gesture_classes_dict.find(rois.get(index).label);
+                    if (hai!=yolo::gesture_classes_dict.end()){
+                        if (hai->second[0]=='0')
+                            status.akadora_count++;
+                    }
+                }
+
+            auto entire_result=calc_agari_score(status);
+            auto result=entire_result.points;
+            if (entire_result.valid){
+                std::string Tiername;
+                if (result.yakuman_multiplier!=0){
+                    Tiername=std::to_string(result.yakuman_multiplier)+" Bei Yakuman";
+                }
+                else{
+                    if (result.tier!=agariCalculator::ScoreTier::Normal)
+                        Tiername=static_cast<std::string>(agariCalculator::score_tier_name_romaji(result.tier));
+                }
+                
+                std::string Text=std::to_string(entire_result.fu)+" Fu "+std::to_string(entire_result.han)+" Han "+
+                    (result.is_tsumo?
+                     (result.is_oya?
+                      (std::to_string(result.tsumo_ko_pay)+" All"):(std::to_string(result.tsumo_ko_pay)+"/"+std::to_string(result.tsumo_oya_pay))):
+                     std::to_string(result.ron_pay))+" "+Tiername;
+                cv::putText(raw,Text,cv::Point(20,40),cv::FONT_HERSHEY_PLAIN,1.5,cv::Scalar(255,0,0));
+                
+                std::string Yakuname;
+                for (auto &yaku:entire_result.yakus){
+                    Yakuname+=static_cast<std::string>(yaku_name_romaji(yaku.type))+" ";
+                }
+                if (entire_result.dora!=0) Yakuname+="dora "+std::to_string(entire_result.dora)+" ";
+                if (entire_result.uradora!=0) Yakuname+="ura "+std::to_string(entire_result.uradora)+" ";
+                if (entire_result.akadora!=0) Yakuname+="aka "+std::to_string(entire_result.akadora)+" ";
+                cv::putText(raw,Yakuname,cv::Point(20,60),cv::FONT_HERSHEY_PLAIN,1.5,cv::Scalar(255,0,0));
+            }
+            else{
+                cv::putText(raw,entire_result.error_reason,cv::Point(20,40),cv::FONT_HERSHEY_PLAIN,1.5,cv::Scalar(255,0,0));
+            }
+
+            //group可视化
+            for (size_t i = 0; i < n_rois; ++i) {
+                if (rois.find(i, mahjongROI::TFind::group) != i) {
+                    continue;
+                }
+                const auto index =
+                    rois.get_slice_index(i, mahjongROI::TFind::group);
+                const auto group_boxes = rois.get(index);
+                const std::string groupText =
+                    is_fuuro_group[i]
+                        ? "fuuro"
+                        : ((have_hand_group&& i == hand_group_idx)
+                               ? "hand"
+                               : "G" + std::to_string(i));
+
+                for (const auto& box : group_boxes) {
+                    cv::Rect bbox = box.box.boundingRect();
+                    const cv::Point2f center = box.box.center;
+                    const int64_t label = box.label;
+                    const float conf=box.conf;
+                    const auto it = yolo::gesture_classes_dict.find(label);
+
+                    const std::string labelText =
+                        (it != yolo::gesture_classes_dict.end())
+                            ? it->second
+                            : std::to_string(label);
+
+                    bbox.width = static_cast<int>(bbox.width / scale);
+                    bbox.height = static_cast<int>(bbox.height / scale);
+                    bbox.x = static_cast<int>(bbox.x / scale);
+                    bbox.y = static_cast<int>(bbox.y / scale);
+
+                    cv::putText(
+                        raw,
+                        labelText + groupText,
+                        cv::Point(static_cast<int>(center.x / scale),
+                                  static_cast<int>(center.y / scale)),
+                        cv::FONT_HERSHEY_PLAIN,
+                        1.5,
+                        cv::Scalar(0, 0, 255));
+                    cv::rectangle(
+                        raw,
+                        bbox,
+                        cv::Scalar(0, 255*conf, 255*(1-conf)));
+                }
             }
 
             cv::imshow("result", raw);
@@ -187,7 +372,6 @@ int main(int argc, char** argv) {
                 break;
             }
         }
-
         writer.release();
         cv::destroyAllWindows();
         vstream.release();

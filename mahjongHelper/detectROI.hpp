@@ -1,0 +1,45 @@
+#ifndef MAHJONG_ROI
+#define MAHJONG_ROI
+
+#include "YOLO/decode.hpp"
+#include "calculator/calculator.hpp"
+#include <vector>
+#include <array>
+#include <cstdint>
+#include <map>
+#include <optional>
+
+namespace mahjongROI{
+    enum class TFind:uint8_t{
+        group=0,
+        column,
+        row,
+        count
+    };
+    extern std::map<int64_t,agariCalculator::hai> label_map;
+    void init_label_map(const std::map<int64_t,std::string>& data_map);
+    constexpr size_t kNumFindTypes=static_cast<size_t>(TFind::count);
+    class ROIContext{
+    private:
+        std::array<std::vector<size_t>,kNumFindTypes> pointers{};
+        std::array<std::vector<std::vector<size_t> >,kNumFindTypes> slices{};
+        std::vector<yolo::obb> hais{};
+        bool is_same_group(size_t a,size_t b,TFind type);
+        float compute_horizontal_threshold() const;
+        bool is_horizontal(size_t idx, float threshold) const;
+    public:
+        size_t find(size_t target,TFind type);
+        void add(yolo::obb hai);
+        size_t get_count(size_t target,TFind type);
+        std::vector<size_t> get_slice_index(size_t id,TFind type); 
+        yolo::obb get(size_t index) const;
+        std::vector<yolo::obb> get(const std::vector<size_t>& index) const;
+        size_t size() const;
+        std::vector<agariCalculator::fuuro> convertTo_fuuro(size_t index);
+        std::vector<agariCalculator::hai> convertTo_hand_hais(
+            size_t index,
+            std::optional<agariCalculator::hai>* agari_hai = nullptr);
+    };
+}
+
+#endif

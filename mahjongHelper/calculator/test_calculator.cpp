@@ -952,6 +952,44 @@ void test_api_contracts() {
     }
 }
 
+void test_yaku_name_lookup() {
+    assert(kYakuTypeCount == 45);
+    for (size_t i = 0; i < kYakuTypeCount; ++i) {
+        assert(yaku_name(i) == std::string(yaku_name(static_cast<YakuType>(i))));
+        const std::string romaji = yaku_name_romaji(i);
+        assert(!romaji.empty());
+        assert(romaji ==
+               std::string(yaku_name_romaji(static_cast<YakuType>(i))));
+        for (char c : romaji) {
+            assert(static_cast<unsigned char>(c) < 128);
+        }
+    }
+    assert(yaku_name(kYakuTypeCount) == "未知役种");
+    assert(yaku_name(static_cast<size_t>(-1)) == "未知役种");
+    assert(yaku_name_romaji(kYakuTypeCount) == "Unknown");
+    assert(yaku_name_romaji(static_cast<size_t>(-1)) == "Unknown");
+    assert(std::string(yaku_name_romaji(static_cast<YakuType>(255))) ==
+           "Unknown");
+
+    assert(kScoreTierCount == 8);
+    for (size_t i = 0; i < kScoreTierCount; ++i) {
+        const std::string tier_romaji = score_tier_name_romaji(i);
+        assert(!tier_romaji.empty());
+        assert(tier_romaji ==
+               std::string(score_tier_name_romaji(static_cast<ScoreTier>(i))));
+        for (char c : tier_romaji) {
+            assert(static_cast<unsigned char>(c) < 128);
+        }
+    }
+    assert(std::string(score_tier_name_romaji(ScoreTier::Mangan)) == "Mangan");
+    assert(std::string(score_tier_name_romaji(ScoreTier::KazoeYakuman)) ==
+           "Kazoe Yakuman");
+    assert(score_tier_name_romaji(kScoreTierCount) == "Unknown");
+    assert(score_tier_name_romaji(static_cast<size_t>(-1)) == "Unknown");
+    assert(std::string(score_tier_name_romaji(static_cast<ScoreTier>(255))) ==
+           "Unknown");
+}
+
 }  // namespace
 
 int main() {
@@ -961,6 +999,7 @@ int main() {
     test_point_table();
     test_full_agari_score();
     test_api_contracts();
+    test_yaku_name_lookup();
     std::cout << "ALL MAHJONG CALCULATOR TESTS PASSED!" << std::endl;
     return 0;
 }

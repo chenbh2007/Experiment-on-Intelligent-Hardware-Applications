@@ -331,6 +331,127 @@ enum class YakuType : uint8_t {
 
 const char* yaku_name(YakuType type) noexcept;
 
+constexpr size_t kYakuTypeCount =
+    static_cast<size_t>(YakuType::JunseiChuurenPoutou) + 1;
+
+inline constexpr std::array<const char*, kYakuTypeCount> kYakuNameTable = {
+    "门前清自摸和",
+    "断幺九",
+    "平和",
+    "一杯口",
+    "役牌·自风",
+    "役牌·场风",
+    "役牌·白",
+    "役牌·发",
+    "役牌·中",
+    "立直",
+    "一发",
+    "海底捞月",
+    "河底捞鱼",
+    "岭上开花",
+    "枪杠",
+    "两立直",
+    "七对子",
+    "对对和",
+    "三暗刻",
+    "三杠子",
+    "三色同刻",
+    "混老头",
+    "小三元",
+    "三色同顺",
+    "一气通贯",
+    "混全带幺九",
+    "混一色",
+    "纯全带幺九",
+    "二杯口",
+    "清一色",
+    "天和",
+    "地和",
+    "国士无双",
+    "国士无双十三面",
+    "四暗刻",
+    "四暗刻单骑",
+    "大三元",
+    "小四喜",
+    "大四喜",
+    "字一色",
+    "清老头",
+    "绿一色",
+    "四杠子",
+    "九莲宝灯",
+    "纯正九莲宝灯",
+};
+
+inline std::string yaku_name(size_t index) {
+    if (index < kYakuTypeCount) {
+        return std::string(kYakuNameTable[index]);
+    }
+    return "未知役种";
+}
+
+inline constexpr std::array<const char*, kYakuTypeCount> kYakuRomajiTable = {
+    "Menzen Tsumo",
+    "Tanyao",
+    "Pinfu",
+    "Iipeikou",
+    "Yakuhai (Jikaze)",
+    "Yakuhai (Bakaze)",
+    "Yakuhai (Haku)",
+    "Yakuhai (Hatsu)",
+    "Yakuhai (Chun)",
+    "Riichi",
+    "Ippatsu",
+    "Haitei Raoyue",
+    "Houtei Raoyui",
+    "Rinshan Kaihou",
+    "Chankan",
+    "Double Riichi",
+    "Chiitoitsu",
+    "Toitoihou",
+    "Sanankou",
+    "Sankantsu",
+    "Sanshoku Doukou",
+    "Honroutou",
+    "Shousangen",
+    "Sanshoku Doujun",
+    "Ittsuu",
+    "Chanta",
+    "Honitsu",
+    "Junchan",
+    "Ryanpeikou",
+    "Chinitsu",
+    "Tenhou",
+    "Chiihou",
+    "Kokushi Musou",
+    "Kokushi Musou 13-men",
+    "Suuankou",
+    "Suuankou Tanki",
+    "Daisangen",
+    "Shousuushii",
+    "Daisuushii",
+    "Tsuuiisou",
+    "Chinroutou",
+    "Ryuuiisou",
+    "Suukantsu",
+    "Chuuren Poutou",
+    "Junsei Chuuren Poutou",
+};
+
+inline const char* yaku_name_romaji(YakuType type) noexcept {
+    const auto index = static_cast<size_t>(type);
+    if (index < kYakuTypeCount) {
+        return kYakuRomajiTable[index];
+    }
+    return "Unknown";
+}
+
+inline std::string yaku_name_romaji(size_t index) {
+    if (index < kYakuTypeCount) {
+        return std::string(kYakuRomajiTable[index]);
+    }
+    return "Unknown";
+}
+
 struct YakuEntry {
     YakuType type;
     int han = 0;                 // 常规役番数；役满时为 0
@@ -382,6 +503,35 @@ enum class ScoreTier : uint8_t {
     KazoeYakuman,
     Yakuman,
 };
+
+constexpr size_t kScoreTierCount =
+    static_cast<size_t>(ScoreTier::Yakuman) + 1;
+
+inline constexpr std::array<const char*, kScoreTierCount> kScoreTierRomajiTable = {
+    "Invalid",
+    "Normal",
+    "Mangan",
+    "Haneman",
+    "Baiman",
+    "Sanbaiman",
+    "Kazoe Yakuman",
+    "Yakuman",
+};
+
+inline const char* score_tier_name_romaji(ScoreTier tier) noexcept {
+    const auto index = static_cast<size_t>(tier);
+    if (index < kScoreTierCount) {
+        return kScoreTierRomajiTable[index];
+    }
+    return "Unknown";
+}
+
+inline std::string score_tier_name_romaji(size_t index) {
+    if (index < kScoreTierCount) {
+        return std::string(kScoreTierRomajiTable[index]);
+    }
+    return "Unknown";
+}
 
 struct PointResult {
     bool valid = false;
