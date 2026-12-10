@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <fcntl.h>
 #include <linux/gpio.h>
@@ -240,6 +241,7 @@ struct LinuxSpiGpioTransport::Impl {
     uint32_t spiSpeedHz = 1'000'000;
     uint8_t bitsPerWord = 8;
     size_t maxChunkBytes = 4096;
+    std::vector<uint8_t> rxBuf;
     GpioOutputPin dcPin;
     GpioOutputPin resPin;
 
@@ -263,12 +265,12 @@ struct LinuxSpiGpioTransport::Impl {
             if (::ioctl(spiFd, SPI_IOC_WR_MODE, &mode) < 0) {
                 throw std::runtime_error(errnoMessage("SPI_IOC_WR_MODE failed on " + cfg.spiDevice, errno));
             }
-            if (::ioctl(spiFd, SPI_IOC_WR_BITS_PER_WORD, &bitsPerWord) < 0) {
-                throw std::runtime_error(errnoMessage("SPI_IOC_WR_BITS_PER_WORD failed on " + cfg.spiDevice, errno));
-            }
             uint32_t speed = spiSpeedHz;
             if (::ioctl(spiFd, SPI_IOC_WR_MAX_SPEED_HZ, &speed) < 0) {
                 throw std::runtime_error(errnoMessage("SPI_IOC_WR_MAX_SPEED_HZ failed on " + cfg.spiDevice, errno));
+            }
+            if (::ioctl(spiFd, SPI_IOC_WR_BITS_PER_WORD, &bitsPerWord) < 0) {
+                throw std::runtime_error(errnoMessage("SPI_IOC_WR_BITS_PER_WORD failed on " + cfg.spiDevice, errno));
             }
 
             // Initialize D/C low (command mode) and RES high (not in reset) before explicit init sequence.
@@ -319,18 +321,24 @@ void LinuxSpiGpioTransport::spiWrite(std::span<const uint8_t> data) {
     size_t offset = 0;
     while (offset < data.size()) {
         const size_t chunk = std::min(impl_->maxChunkBytes, data.size() - offset);
-        struct spi_ioc_transfer tr{};
-        tr.tx_buf = reinterpret_cast<uintptr_t>(data.data() + offset);
-        tr.rx_buf = 0;
+        if (impl_->rxBuf.size() < chunk) {
+            impl_->rxBuf.resize(chunk);
+        }
+        struct spi_ioc_transfer tr;
+        std::memset(&tr, 0, sizeof(tr));
+        tr.tx_buf = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data.data() + offset));
+        tr.rx_buf = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(impl_->rxBuf.data()));
         tr.len = static_cast<uint32_t>(chunk);
-        tr.speed_hz = impl_->spiSpeedHz;
-        tr.bits_per_word = impl_->bitsPerWord;
+        // Leave tr.speed_hz = 0 and tr.bits_per_word = 0 so spidev uses fd defaults
+        // configured via SPI_IOC_WR_MAX_SPEED_HZ / SPI_IOC_WR_BITS_PER_WORD (matching python-periphery).
 
         if (::ioctl(impl_->spiFd, SPI_IOC_MESSAGE(1), &tr) < 0) {
             if (errno == EINTR) {
                 continue;
             }
-            throw std::runtime_error(errnoMessage("SPI_IOC_MESSAGE transfer failed", errno));
+            throw std::runtime_error(errnoMessage(
+                "SPI_IOC_MESSAGE transfer failed (len=" + std::to_string(chunk) +
+                ", speed_hz=" + std::to_string(impl_->spiSpeedHz) + ")", errno));
         }
         offset += chunk;
     }

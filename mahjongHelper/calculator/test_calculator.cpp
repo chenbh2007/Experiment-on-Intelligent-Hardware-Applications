@@ -988,6 +988,22 @@ void test_yaku_name_lookup() {
     assert(score_tier_name_romaji(static_cast<size_t>(-1)) == "Unknown");
     assert(std::string(score_tier_name_romaji(static_cast<ScoreTier>(255))) ==
            "Unknown");
+
+    SituationalYaku sy{};
+    assert(kSituationalYakuFields.size() == 9);
+    for (const auto& f : kSituationalYakuFields) {
+        assert(f.name != nullptr && f.name[0] != '\0');
+        assert(!(sy.*(f.member)));
+        sy.*(f.member) = true;
+        assert(sy.*(f.member));
+    }
+    assert(sy.riichi && sy.double_riichi && sy.ippatsu && sy.haitei &&
+           sy.houtei && sy.rinshan && sy.chankan && sy.tenhou && sy.chiihou);
+    for (const auto& f : kSituationalYakuFields) {
+        sy.*(f.member) = !(sy.*(f.member));
+    }
+    assert(!sy.riichi && !sy.double_riichi && !sy.ippatsu && !sy.haitei &&
+           !sy.houtei && !sy.rinshan && !sy.chankan && !sy.tenhou && !sy.chiihou);
 }
 
 }  // namespace

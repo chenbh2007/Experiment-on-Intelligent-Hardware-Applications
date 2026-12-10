@@ -477,6 +477,24 @@ struct SituationalYaku {
     bool chiihou = false;        // 地和 (子家门清自摸役满)
 };
 
+struct SituationalYakuField {
+    const char* name;
+    YakuType yaku;
+    bool SituationalYaku::* member;
+};
+
+inline constexpr std::array<SituationalYakuField, 9> kSituationalYakuFields = {{
+    {"Riichi",        YakuType::Riichi,       &SituationalYaku::riichi},
+    {"Double Riichi", YakuType::DoubleRiichi, &SituationalYaku::double_riichi},
+    {"Ippatsu",       YakuType::Ippatsu,      &SituationalYaku::ippatsu},
+    {"Haitei",        YakuType::Haitei,       &SituationalYaku::haitei},
+    {"Houtei",        YakuType::Houtei,       &SituationalYaku::houtei},
+    {"Rinshan",       YakuType::Rinshan,      &SituationalYaku::rinshan},
+    {"Chankan",       YakuType::Chankan,      &SituationalYaku::chankan},
+    {"Tenhou",        YakuType::Tenhou,       &SituationalYaku::tenhou},
+    {"Chiihou",       YakuType::Chiihou,      &SituationalYaku::chiihou},
+}};
+
 struct AgariContext {
     std::vector<hai> hais;                  // 手牌（含和了牌）
     std::vector<fuuro> fuuros;              // 副露（含暗杠 ankang）

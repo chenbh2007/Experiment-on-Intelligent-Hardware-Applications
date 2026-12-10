@@ -16,6 +16,9 @@ option(BUILD_CALCULATOR       "Build Riichi Mahjong scoring library (mahjong_cal
 option(BUILD_CALCULATOR_TESTS "Build calculator unit tests (test_calculator)" OFF)
 option(BUILD_ROI              "Build ROI grouping library (detect_roi)" ON)
 option(BUILD_ROI_TESTS        "Build detectROI unit tests (test_detect_roi)" OFF)
+option(ON_BOARD               "Enable on-board OLED (SSD1306) and I2C joystick support in mahjongCalculater" OFF)
+option(XWINDOW_FORWARD        "Enable OpenCV HighGUI visualization window in mahjongCalculater" OFF)
+option(Release                "Disable debug result.mp4 video recording in mahjongCalculater" OFF)
 
 set(INFER_BACKEND "ASCEND" CACHE STRING "Inference backend implementation (ASCEND, ONNX)")
 set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX)
@@ -208,7 +211,19 @@ if(BUILD_CLIENT)
         yolo_decode
         detect_roi
         mahjong_calculator
+        Threads::Threads
     )
+    if(ON_BOARD)
+        add_subdirectory(OLEDDriver)
+        target_link_libraries(mahjongCalculater PRIVATE oled_driver)
+        target_compile_definitions(mahjongCalculater PRIVATE ON_BOARD)
+    endif()
+    if(XWINDOW_FORWARD)
+        target_compile_definitions(mahjongCalculater PRIVATE XWINDOW_FORWARD)
+    endif()
+    if(Release)
+        target_compile_definitions(mahjongCalculater PRIVATE Release)
+    endif()
 
     add_executable(prelabel_video
         prelabel_video.cpp
