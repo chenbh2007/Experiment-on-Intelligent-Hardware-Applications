@@ -1,5 +1,6 @@
 #include "YOLO/decode.hpp"
 #include "detectROI.hpp"
+#include "tile_tracker.hpp"
 #include "calculator/calculator.hpp"
 #include "YOLO/preprocess.hpp"
 #include "backend/InferBackend.hpp"
@@ -15,6 +16,7 @@
 #include <vector>
 #include <iterator>
 #include <chrono>
+#include <deque>
 #include <mutex>
 #include <queue>
 #include <thread>
@@ -53,6 +55,64 @@ constexpr const uint8_t PCF_chip=0x20;
 constexpr const std::array<const char*,2> rulestring={"Majsoul","MLeague"};
 constexpr const std::array<const char*,4> windstring={"East","South","West","North"};
 constexpr const std::array<const char*,2> boolstring={"[OFF]","[ON]"};
+
+struct DisplayResult {
+    bool valid = false;
+    std::string score;
+    std::string yaku;
+};
+
+class ResultFilter {
+public:
+    explicit ResultFilter(size_t window = 5, size_t min_votes = 3, size_t max_miss = 10)
+        : window_(window), min_votes_(min_votes), max_miss_(max_miss) {}
+
+    void reset() {
+        history_.clear();
+        miss_count_ = 0;
+        has_locked_ = false;
+    }
+
+    DisplayResult update(const DisplayResult& curr) {
+        if (curr.valid) {
+            miss_count_ = 0;
+            history_.push_back(curr);
+            if (history_.size() > window_) {
+                history_.pop_front();
+            }
+
+            size_t votes = 0;
+            for (const auto& item : history_) {
+                if (item.score == curr.score && item.yaku == curr.yaku) {
+                    ++votes;
+                }
+            }
+            if (votes >= min_votes_) {
+                locked_ = curr;
+                has_locked_ = true;
+            }
+            return locked_;
+        }
+
+        ++miss_count_;
+        if (has_locked_ && miss_count_ < max_miss_) {
+            return locked_;
+        }
+        has_locked_ = false;
+        history_.clear();
+        locked_ = curr;
+        return locked_;
+    }
+
+private:
+    size_t window_;
+    size_t min_votes_;
+    size_t max_miss_;
+    size_t miss_count_ = 0;
+    bool has_locked_ = false;
+    std::deque<DisplayResult> history_;
+    DisplayResult locked_;
+};
 
 }  // namespace
 int main(int argc, char** argv) {
@@ -203,6 +263,8 @@ int main(int argc, char** argv) {
         agariCalculator::AgariContext status;
         int64_t p=-1;
         status.is_tsumo=true;
+        ResultFilter result_filter;
+        mahjongROI::TileTracker tile_tracker;
         while (is_running) {
 #ifdef ON_BOARD
             if (enable_cfg){
@@ -230,6 +292,7 @@ int main(int argc, char** argv) {
                                               case -6:status.rule=static_cast<agariCalculator::RuleConfig>((static_cast<uint8_t>(status.rule)+1)%2);break;
                                           }
                                       }
+                                      result_filter.reset();
                                       break;
                                   }
                         case 0x04:{
@@ -247,6 +310,7 @@ int main(int argc, char** argv) {
                                               case -6:status.rule=static_cast<agariCalculator::RuleConfig>((static_cast<uint8_t>(status.rule)+1)%2);break;
                                           }
                                       }
+                                      result_filter.reset();
                                       break;
                                   }
                         case 0x08:{
@@ -296,10 +360,18 @@ int main(int argc, char** argv) {
                 loc_pic, cls_pic, step, 0.6f, p_w, p_h, numClass);
             const std::vector<size_t> idx = yolo::nms(boxes, 0.5f);
 
+            std::vector<yolo::obb> nms_boxes;
+            nms_boxes.reserve(idx.size());
+            for (size_t i = 0; i < idx.size(); ++i) {
+                nms_boxes.push_back(boxes[idx[i]]);
+            }
+            const std::vector<yolo::obb> tracked_boxes =
+                tile_tracker.update(nms_boxes);
+
             mahjongROI::ROIContext rois;
 
-            for (size_t i = 0; i < idx.size(); ++i) {
-                rois.add(boxes[idx[i]]);
+            for (const auto& box : tracked_boxes) {
+                rois.add(box);
             }
 
             const size_t n_rois = rois.size();
@@ -440,6 +512,10 @@ int main(int argc, char** argv) {
             else{
                 ScoreText=entire_result.error_reason;
             }
+            const DisplayResult filtered = result_filter.update(
+                DisplayResult{entire_result.valid, ScoreText, Yakuname});
+            ScoreText = filtered.score;
+            Yakuname = filtered.yaku;
 #ifdef XWINDOW_FORWARD
             //group可视化
             for (size_t i = 0; i < n_rois; ++i) {
