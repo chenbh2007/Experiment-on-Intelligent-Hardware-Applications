@@ -11,7 +11,7 @@
 
 namespace yolo{
 
-YoloDataset::YoloDataset(std::string annotations_dir,std::string data_dir,int w,int h,bool pre_train):width(w),height(h){
+YoloDataset::YoloDataset(std::string annotations_dir,std::string data_dir,int w,int h,bool pre_train,int in_channel):width(w),height(h),channel(in_channel){
     for (const auto &annotations:std::filesystem::directory_iterator(annotations_dir)){
         if (annotations.path().extension()==".txt"){
             std::string uuid=annotations.path().filename().stem().string();
@@ -47,12 +47,14 @@ torch::data::Example<torch::Tensor,std::vector<torch::Tensor> > YoloDataset::get
     TORCH_CHECK(!raw.empty(), "Failed to read image: ", pic_paths[index]);
     int w0=raw.cols;
     int h0=raw.rows;
-    torch::Tensor input=torch::empty({3,h,w},torch::TensorOptions().device(torch::kCPU).dtype(torch::kFloat32));
+    TORCH_CHECK(channel > 0, "Invalid input channels: ", channel);
+    torch::Tensor input=torch::empty({channel,h,w},torch::TensorOptions().device(torch::kCPU).dtype(torch::kFloat32));
     float *data=input.data_ptr<float>();
     int64_t planesize=w*h;
     std::vector<cv::Mat> dst;
-    for (int c=0;c<3;++c){
-        dst.push_back(cv::Mat(static_cast<int>(h),static_cast<int>(w),CV_32FC1,data+c*planesize));
+    dst.reserve(static_cast<size_t>(channel));
+    for (int c=0;c<channel;++c){
+        dst.emplace_back(static_cast<int>(h),static_cast<int>(w),CV_32FC1,data+c*planesize);
     }
     double scale=preprocessFlow(raw,dst,w,h);
     std::vector<torch::Tensor> target;        

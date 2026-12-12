@@ -52,20 +52,25 @@ int initGestureMap(const std::string &yamlpath){
 double preprocessFlow(const cv::Mat &raw,std::vector<cv::Mat> &res,int target_w,int target_h){
     cv::Mat resized;
     double scale=resize(raw,resized,target_w,target_h);
-    cv::cvtColor(resized,resized,cv::COLOR_BGR2HSV);
     std::vector<cv::Mat> raw_channels;
     cv::split(resized,raw_channels);
-    const double scales[]={1.0/180.0,1.0/255.0,1.0/255.0};
-    assert(res.size()==3&&"The number of channels must be three.");
+    cv::cvtColor(resized,resized,cv::COLOR_BGR2HSV);
+    std::vector<cv::Mat> cvt_channels;
+    cv::split(resized,cvt_channels);
+    assert(res.size()==6&&"Tensor's shape mismatch the in channels.");
+    const double scales[6]={1.0/180.0,1.0/255.0,1.0/255.0,1.0/255.0,1.0/255.0,1.0/255.0};
     for (int c=0;c<3;++c){
-        raw_channels[c].convertTo(res[c],CV_32F,scales[c]);
+        cvt_channels[c].convertTo(res[c],CV_32F,scales[c]);
+    }
+    for (int c=3;c<6;++c){
+        raw_channels[c-3].convertTo(res[c],CV_32F,scales[c]);
     }
     return scale;
 }
 double preprocessFlow(const cv::Mat &raw,float *res,int target_w,int target_h){
     std::vector<cv::Mat> dst;
     int planesize=target_w*target_h;
-    for (int c=0;c<3;++c){
+    for (int c=0;c<6;++c){
         dst.push_back(cv::Mat(target_h,target_w,CV_32FC1,res+c*planesize));
     }
     return preprocessFlow(raw,dst,target_w,target_h);

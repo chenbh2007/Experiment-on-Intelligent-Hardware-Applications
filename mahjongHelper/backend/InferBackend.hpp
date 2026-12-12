@@ -16,6 +16,7 @@ class InferBackend{
         void init(const std::string& modelPath,int deviceId=0);
         int inputWidth() const;
         int inputHeight() const;
+        int inputChannels() const;
         size_t inputBytes() const;
         const std::vector<std::vector<int64_t> >& outputShapes() const;
         void infer(const float* inputHost,size_t inputByteCount,std::vector<std::vector<float>>& hostOutputs);

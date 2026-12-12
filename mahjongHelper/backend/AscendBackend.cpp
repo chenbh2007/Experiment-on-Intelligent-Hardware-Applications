@@ -161,6 +161,7 @@ struct InferBackend::Impl {
     aclDataType inType = ACL_FLOAT;
     int inW = 0;
     int inH = 0;
+    int inC = 0;
     std::vector<aclFloat16> inFp16Buf;
 
     std::vector<void*> outDevPtrs;
@@ -224,10 +225,12 @@ struct InferBackend::Impl {
             }
 
             inElements = calcElementCount(inDims, "model input[0]");
-            if (inDims.dims[2] > std::numeric_limits<int>::max() ||
+            if (inDims.dims[1] > std::numeric_limits<int>::max() ||
+                inDims.dims[2] > std::numeric_limits<int>::max() ||
                 inDims.dims[3] > std::numeric_limits<int>::max()) {
-                throw std::runtime_error("Model input H/W exceeds int range");
+                throw std::runtime_error("Model input C/H/W exceeds int range");
             }
+            inC = static_cast<int>(inDims.dims[1]);
             inH = static_cast<int>(inDims.dims[2]);
             inW = static_cast<int>(inDims.dims[3]);
 
@@ -431,6 +434,7 @@ struct InferBackend::Impl {
         inType = ACL_FLOAT;
         inW = 0;
         inH = 0;
+        inC = 0;
         inFp16Buf.clear();
 
         outDevPtrs.clear();
@@ -473,6 +477,10 @@ int InferBackend::inputWidth() const {
 
 int InferBackend::inputHeight() const {
     return Impl_->inH;
+}
+
+int InferBackend::inputChannels() const {
+    return Impl_->inC;
 }
 
 size_t InferBackend::inputBytes() const {

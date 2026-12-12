@@ -151,4 +151,11 @@ if(BUILD_TRAIN)
     )
     target_link_libraries(expand_head PRIVATE yolo_train_common)
     target_precompile_headers(expand_head REUSE_FROM yolo_train_common)
+
+    add_executable(expand_input
+        expand_input.cpp
+        toml.hpp
+    )
+    target_link_libraries(expand_input PRIVATE yolo_train_common)
+    target_precompile_headers(expand_input REUSE_FROM yolo_train_common)
 endif()

@@ -154,6 +154,7 @@ struct InferBackend::Impl {
     size_t hostInBytes = 0;
     int inW = 0;
     int inH = 0;
+    int inC = 0;
     std::vector<uint16_t> inFp16Buf;
 
     std::vector<std::string> outNames;
@@ -246,10 +247,12 @@ struct InferBackend::Impl {
             }
 
             inElements = calcElementCount(inShape, "model input[0]");
-            if (inShape[2] > std::numeric_limits<int>::max() ||
+            if (inShape[1] > std::numeric_limits<int>::max() ||
+                inShape[2] > std::numeric_limits<int>::max() ||
                 inShape[3] > std::numeric_limits<int>::max()) {
-                throw std::runtime_error("Model input H/W exceeds int range");
+                throw std::runtime_error("Model input C/H/W exceeds int range");
             }
+            inC = static_cast<int>(inShape[1]);
             inH = static_cast<int>(inShape[2]);
             inW = static_cast<int>(inShape[3]);
 
@@ -408,6 +411,7 @@ struct InferBackend::Impl {
         hostInBytes = 0;
         inW = 0;
         inH = 0;
+        inC = 0;
         inFp16Buf.clear();
 
         outNames.clear();
@@ -439,6 +443,10 @@ int InferBackend::inputWidth() const {
 
 int InferBackend::inputHeight() const {
     return Impl_->inH;
+}
+
+int InferBackend::inputChannels() const {
+    return Impl_->inC;
 }
 
 size_t InferBackend::inputBytes() const {

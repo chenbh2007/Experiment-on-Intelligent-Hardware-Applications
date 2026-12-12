@@ -70,6 +70,7 @@ private:
     std::vector<size_t> sample_indices_;
     int width_ = 640;
     int height_ = 640;
+    int in_channels_ = 3;
     int num_class_ = 0;
     int back_class_id_ = -1;
     size_t trusted_unique_ = 0;
@@ -157,11 +158,14 @@ public:
                     int num_class,
                     int back_class_id,
                     double trusted_ratio,
-                    int trusted_repeat)
+                    int trusted_repeat,
+                    int in_channels = 3)
         : width_(w),
           height_(h),
+          in_channels_(in_channels),
           num_class_(num_class),
           back_class_id_(back_class_id) {
+        TORCH_CHECK(in_channels_ > 0, "Invalid input channels: ", in_channels_);
         trusted_unique_ =
             load_source(trusted_ann_dir, trusted_pic_dir, true, pre_train);
         untrusted_unique_ =
@@ -209,13 +213,13 @@ public:
         const int w0 = raw.cols;
         const int h0 = raw.rows;
         torch::Tensor input = torch::empty(
-            {3, h, w},
+            {in_channels_, h, w},
             torch::TensorOptions().device(torch::kCPU).dtype(torch::kFloat32));
         float* data = input.data_ptr<float>();
         const int64_t planesize = w * h;
         std::vector<cv::Mat> dst;
-        dst.reserve(3);
-        for (int c = 0; c < 3; ++c) {
+        dst.reserve(static_cast<size_t>(in_channels_));
+        for (int c = 0; c < in_channels_; ++c) {
             dst.emplace_back(static_cast<int>(h),
                              static_cast<int>(w),
                              CV_32FC1,
@@ -1214,7 +1218,8 @@ int main(int argc, char** argv) {
                                       num_class,
                                       back_class_id,
                                       trusted_ratio,
-                                      trusted_repeat);
+                                      trusted_repeat,
+                                      yolo_cfg.backbone.in_channels);
         if (train_dataset.size().value_or(0) == 0) {
             std::cerr << "Training dataset is empty. Check [finetune] dirs."
                       << std::endl;
@@ -1236,7 +1241,8 @@ int main(int argc, char** argv) {
                                              num_class,
                                              back_class_id,
                                              1.0,
-                                             1);
+                                             1,
+                                             yolo_cfg.backbone.in_channels);
         FinetuneDataset eval_untrusted_dataset("",
                                                "",
                                                untrusted_eval_ann,
@@ -1247,7 +1253,8 @@ int main(int argc, char** argv) {
                                                num_class,
                                                back_class_id,
                                                0.0,
-                                               1);
+                                               1,
+                                               yolo_cfg.backbone.in_channels);
         std::cout << "[Finetune] Eval samples: trusted="
                   << eval_trusted_dataset.size().value_or(0) << ", untrusted="
                   << eval_untrusted_dataset.size().value_or(0) << std::endl;

@@ -65,19 +65,22 @@ int main(int argc, char** argv) {
 
         const int w = backend.inputWidth();
         const int h = backend.inputHeight();
+        const int c = backend.inputChannels();
         const size_t inBytes = backend.inputBytes();
         const auto& outShapes = backend.outputShapes();
 
-        if (w <= 0 || h <= 0) {
-            std::cerr << "Invalid model input size: " << w << "x" << h
-                      << std::endl;
+        if (w <= 0 || h <= 0 || c <= 0) {
+            std::cerr << "Invalid model input size: " << c << "x" << w << "x"
+                      << h << std::endl;
             return -1;
         }
         const size_t expectedInBytes =
-            static_cast<size_t>(w) * static_cast<size_t>(h) * 3 * sizeof(float);
+            static_cast<size_t>(w) * static_cast<size_t>(h) *
+            static_cast<size_t>(c) * sizeof(float);
         if (inBytes != expectedInBytes) {
             std::cerr << "Unexpected model input byte size: got " << inBytes
-                      << ", expected " << expectedInBytes << std::endl;
+                      << ", expected " << expectedInBytes << " (1x" << c << "x"
+                      << h << "x" << w << " FP32)" << std::endl;
             return -1;
         }
         if (outShapes.empty() || outShapes.size() % 2 != 0) {
@@ -139,6 +142,17 @@ int main(int argc, char** argv) {
         const std::string video_stem =
             std::filesystem::path(video_path).stem().string();
         std::vector<float> inputBuf(inBytes / sizeof(float));
+        std::vector<cv::Mat> inputPlanes;
+        inputPlanes.reserve(static_cast<size_t>(c));
+        const size_t planeSize =
+            static_cast<size_t>(w) * static_cast<size_t>(h);
+        for (int ch = 0; ch < c; ++ch) {
+            inputPlanes.emplace_back(h,
+                                     w,
+                                     CV_32FC1,
+                                     inputBuf.data() +
+                                         static_cast<size_t>(ch) * planeSize);
+        }
         std::vector<std::vector<float>> outputs;
         std::vector<std::vector<float>> loc_pic(numHeads);
         std::vector<std::vector<float>> cls_pic(numHeads);
@@ -158,7 +172,7 @@ int main(int argc, char** argv) {
             }
 
             const double scale =
-                yolo::preprocessFlow(raw, inputBuf.data(), w, h);
+                yolo::preprocessFlow(raw, inputPlanes, w, h);
             if (scale <= 0.0) {
                 ++frame_idx;
                 continue;
