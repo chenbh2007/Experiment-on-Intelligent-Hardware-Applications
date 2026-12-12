@@ -539,11 +539,11 @@ int main(int argc,char **argv){
     std::string train_annotations_dir=config["data"]["train_annotations_dir"].value_or("/path/to/annotations"); 
     int w=config["data"]["width"].value_or(512);
     int h=config["data"]["height"].value_or(512);
-    yolo::YoloDataset train_dataset(train_annotations_dir,train_picture_dir,w,h,is_pretrain);
+    yolo::YoloDataset train_dataset(train_annotations_dir,train_picture_dir,w,h,is_pretrain,yolo_cfg.backbone.in_channels);
 
     std::string eval_picture_dir=config["data"]["eval_picture_dir"].value_or("/path/to/eval_dataset");
     std::string eval_annotations_dir=config["data"]["eval_annotations_dir"].value_or("/path/to/eval_annotations");
-    yolo::YoloDataset eval_dataset(eval_annotations_dir,eval_picture_dir,w,h,is_pretrain);
+    yolo::YoloDataset eval_dataset(eval_annotations_dir,eval_picture_dir,w,h,is_pretrain,yolo_cfg.backbone.in_channels);
 
     int batch_size=config["control"]["batch_size"].value_or(64);
     int opt_every_step=config["control"]["opt_every_step"].value_or(1);
