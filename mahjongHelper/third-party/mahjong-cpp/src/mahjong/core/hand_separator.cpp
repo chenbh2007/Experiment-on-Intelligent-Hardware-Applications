@@ -1,13 +1,13 @@
 #include "hand_separator.hpp"
 
-#include <boost/dll.hpp>
-#include <rapidjson/document.h>
-#include <rapidjson/filereadstream.h>
-#include <rapidjson/writer.h>
-#include <spdlog/spdlog.h>
+#include <filesystem>
+#include <iostream>
+#include <cJSON/cJSON.h>
 
-#include <cstdio>
 #include <fstream>
+#include <iterator>
+#include <string>
+#include <utility>
 
 #include "mahjong/core/utils.hpp"
 
@@ -29,10 +29,10 @@ bool HandSeparator::initialize()
     if (!s_tbl_.empty())
         return true; // 初期化済み
 
-    boost::filesystem::path s_tbl_path =
-        boost::dll::program_location().parent_path() / "suits_patterns.json";
-    boost::filesystem::path z_tbl_path =
-        boost::dll::program_location().parent_path() / "honors_patterns.json";
+    std::filesystem::path exe_path =
+        std::filesystem::canonical("/proc/self/exe").parent_path();
+    std::filesystem::path s_tbl_path = exe_path / "suits_patterns.json";
+    std::filesystem::path z_tbl_path = exe_path / "honors_patterns.json";
 
     return make_table(s_tbl_path.string(), s_tbl_) &&
            make_table(z_tbl_path.string(), z_tbl_);
@@ -105,34 +105,41 @@ bool HandSeparator::make_table(const std::string &path,
 {
     table.clear();
 
-    std::FILE *fp = std::fopen(path.c_str(), "rb");
-    if (!fp) {
-        spdlog::error(u8"Failed to open {}.", path);
+    std::ifstream fp(path, std::ios::binary);
+    if (!fp.is_open()) {
+        std::cerr << "Failed to open " << path << ".\n";
         return false;
     }
 
-    char *buffer = new char[1000000];
-    rapidjson::FileReadStream is(fp, buffer, sizeof(buffer));
-    rapidjson::Document doc;
-    doc.ParseStream(is);
-    if (doc.HasParseError()) {
-        spdlog::error(u8"Failed to parse {}.", path);
+    std::string buffer{std::istreambuf_iterator<char>(fp),
+                       std::istreambuf_iterator<char>()};
+    cJSON *doc = cJSON_Parse(buffer.c_str());
+    if (!doc || !cJSON_IsArray(doc)) {
+        std::cerr << "Failed to parse " << path << ".\n";
+        cJSON_Delete(doc);
         return false;
     }
 
-    for (auto &v : doc.GetArray()) {
-        int key = v["key"].GetInt();
+    cJSON *entry = nullptr;
+    cJSON_ArrayForEach(entry, doc) {
+        cJSON *key_item = cJSON_GetObjectItemCaseSensitive(entry, "key");
+        cJSON *pat_item = cJSON_GetObjectItemCaseSensitive(entry, "pattern");
+        if (!cJSON_IsNumber(key_item) || !cJSON_IsArray(pat_item)) {
+            continue;
+        }
 
         std::vector<std::vector<Block>> pattern;
-        for (auto &v2 : v["pattern"].GetArray())
-            pattern.push_back(get_blocks(v2.GetString()));
+        cJSON *v2 = nullptr;
+        cJSON_ArrayForEach(v2, pat_item) {
+            if (cJSON_IsString(v2) && v2->valuestring) {
+                pattern.push_back(get_blocks(v2->valuestring));
+            }
+        }
 
-        table[key] = pattern;
+        table[key_item->valueint] = std::move(pattern);
     }
 
-    fclose(fp);
-    delete buffer;
-
+    cJSON_Delete(doc);
     return true;
 }
 

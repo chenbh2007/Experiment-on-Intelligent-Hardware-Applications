@@ -3,9 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <numeric>
 
-#include <spdlog/spdlog.h>
+#include <sstream>
 
 #include "mahjong/core/hand_separator.hpp"
 #include "mahjong/core/score_table.hpp"
@@ -164,7 +165,7 @@ ScoreResult ScoreCalculator::calc(const TableConfig &table_config,
         table_config.game_mode);
     if (shanten != -1) {
         ScoreResult result;
-        result.err_msg = u8"The hand is not winning form.";
+        result.err_msg = "The hand is not winning form.";
         return result;
     }
 
@@ -239,7 +240,7 @@ ScoreResult ScoreCalculator::calc_fast(const TableConfig &table_config,
 
     if (!yaku_list) {
         ScoreResult result;
-        result.err_msg = u8"No yaku is established.";
+        result.err_msg = "No yaku is established.";
         return result;
     }
 
@@ -421,57 +422,65 @@ score_calculator_detail::check_arguments(const PlayerState &player, int win_tile
 {
     // 和了牌をチェックする。
     if (!player.hand[Tile::to_normal(win_tile)]) {
-        std::string err_msg = fmt::format(u8"和了牌 {} が手牌 {} に含まれていません。",
-                                          Tile::name(win_tile), to_mpsz(player.hand));
+        std::ostringstream oss;
+        oss << "和了牌 " << Tile::name(win_tile) << " が手牌 " << to_mpsz(player.hand)
+            << " に含まれていません。";
+        std::string err_msg = oss.str();
         return {false, err_msg};
     }
 
     // 同時に指定できないフラグをチェックする。
     if (!check_exclusive(win_flag & (WinFlag::Riichi | WinFlag::DoubleRiichi))) {
-        std::string err_msg =
-            fmt::format(u8"{}、{}はいずれか1つのみ指定できます。",
-                        Yaku::name(Yaku::Riichi), Yaku::name(Yaku::DoubleRiichi));
+        std::ostringstream oss;
+        oss << Yaku::name(Yaku::Riichi) << "、" << Yaku::name(Yaku::DoubleRiichi)
+            << "はいずれか1つのみ指定できます。";
+        std::string err_msg = oss.str();
         return {false, err_msg};
     }
 
     if (!check_exclusive(win_flag & (WinFlag::RobbingAKan | WinFlag::AfterAKan |
                                      WinFlag::UnderTheSea | WinFlag::UnderTheRiver))) {
-        std::string err_msg =
-            fmt::format(u8"Only one of {}, {}, {}, or {} may be specified.",
-                        Yaku::name(Yaku::RobbingAKan), Yaku::name(Yaku::AfterAKan),
-                        Yaku::name(Yaku::UnderTheSea), Yaku::name(Yaku::UnderTheRiver));
+        std::ostringstream oss;
+        oss << "Only one of " << Yaku::name(Yaku::RobbingAKan) << ", "
+            << Yaku::name(Yaku::AfterAKan) << ", " << Yaku::name(Yaku::UnderTheSea)
+            << ", or " << Yaku::name(Yaku::UnderTheRiver) << " may be specified.";
+        std::string err_msg = oss.str();
         return {false, err_msg};
     }
 
     if (!check_exclusive(win_flag & (WinFlag::HeavenlyHand | WinFlag::EarthlyHand |
                                      WinFlag::HandOfMan))) {
-        std::string err_msg =
-            fmt::format(u8"Only one of {}, {}, or {} may be specified.",
-                        Yaku::name(Yaku::HeavenlyHand), Yaku::name(Yaku::EarthlyHand),
-                        Yaku::name(Yaku::HandOfMan));
+        std::ostringstream oss;
+        oss << "Only one of " << Yaku::name(Yaku::HeavenlyHand) << ", "
+            << Yaku::name(Yaku::EarthlyHand) << ", or " << Yaku::name(Yaku::HandOfMan)
+            << " may be specified.";
+        std::string err_msg = oss.str();
         return {false, err_msg};
     }
 
     // 条件が必要なフラグをチェックする。
     if ((win_flag & (WinFlag::Riichi | WinFlag::DoubleRiichi)) && !player.is_closed()) {
-        std::string err_msg =
-            fmt::format(u8"{}、{}は門前の場合のみ指定できます。",
-                        Yaku::name(Yaku::Riichi), Yaku::name(Yaku::DoubleRiichi));
+        std::ostringstream oss;
+        oss << Yaku::name(Yaku::Riichi) << "、" << Yaku::name(Yaku::DoubleRiichi)
+            << "は門前の場合のみ指定できます。";
+        std::string err_msg = oss.str();
         return {false, err_msg};
     }
 
     if ((win_flag & WinFlag::Ippatsu) &&
         !(win_flag & (WinFlag::Riichi | WinFlag::DoubleRiichi))) {
-        std::string err_msg = fmt::format(u8"{}は立直の場合のみ指定できます。",
-                                          Yaku::name(Yaku::Ippatsu));
+        std::ostringstream oss;
+        oss << Yaku::name(Yaku::Ippatsu) << "は立直の場合のみ指定できます。";
+        std::string err_msg = oss.str();
         return {false, err_msg};
     }
 
     if ((win_flag & (WinFlag::UnderTheSea | WinFlag::AfterAKan)) &&
         !(win_flag & WinFlag::Tsumo)) {
-        std::string err_msg =
-            fmt::format(u8"{}、{}は自摸和了の場合のみ指定できます。",
-                        Yaku::name(Yaku::UnderTheSea), Yaku::name(Yaku::AfterAKan));
+        std::ostringstream oss;
+        oss << Yaku::name(Yaku::UnderTheSea) << "、" << Yaku::name(Yaku::AfterAKan)
+            << "は自摸和了の場合のみ指定できます。";
+        std::string err_msg = oss.str();
         return {false, err_msg};
     }
 

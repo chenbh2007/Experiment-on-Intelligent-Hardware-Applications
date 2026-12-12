@@ -4,10 +4,11 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
-#include <boost/unordered/unordered_flat_map.hpp>
 
 #include "mahjong/types/types.hpp"
 
@@ -189,7 +190,7 @@ class ExpectedScoreCalculator
         std::vector<std::uint32_t> first_in_edges;
     };
 
-    using Cache = boost::unordered_flat_map<CacheKey, Vertex, CacheKeyHash>;
+    using Cache = std::unordered_map<CacheKey, Vertex, CacheKeyHash>;
 
     struct DrawEdge
     {

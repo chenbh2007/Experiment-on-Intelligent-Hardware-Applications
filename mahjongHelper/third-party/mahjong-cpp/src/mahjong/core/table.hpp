@@ -3,15 +3,13 @@
 
 #include <array>
 #include <cstdint>
+#include <iostream> //cerr
 #include <fstream> // ifstream
 #include <iterator>
 #include <numeric> // accumulate
 #include <string>
 
-#include <spdlog/spdlog.h>
-
 #include "nyanten_table.hpp"
-
 //#define USE_NYANTEN_TABLE
 
 namespace mahjong
@@ -137,7 +135,7 @@ bool Table::load_table(const std::string &filepath,
 {
     std::ifstream file(filepath, std::ios::binary);
     if (!file) {
-        spdlog::error(u8"Failed to open table file. (path: {})", filepath);
+        std::cerr << "Failed to open table file. (path: " << filepath << ")\n";
         return false;
     }
 
@@ -148,12 +146,13 @@ bool Table::load_table(const std::string &filepath,
             break;
         }
         if (key < 0 || static_cast<size_t>(key) >= TableSize) {
-            spdlog::error(u8"Invalid table key. (path: {}, key: {})", filepath, key);
+            std::cerr << "Invalid table key. (path: " << filepath << ", key: " << key
+                      << ")\n";
             return false;
         }
         for (size_t i = 0; i < 10; ++i) {
             if (!file.read(reinterpret_cast<char *>(&value), sizeof(value))) {
-                spdlog::error(u8"Failed to read table file. (path: {})", filepath);
+                std::cerr << "Failed to read table file. (path: " << filepath << ")\n";
                 return false;
             }
             table[key][i] = value & 0b1111;                   // distance
@@ -162,7 +161,8 @@ bool Table::load_table(const std::string &filepath,
         }
     }
 
-    spdlog::info(u8"Table file loaded. (path: {}, size: {})", filepath, table.size());
+    std::cerr << "Table file loaded. (path: " << filepath << ", size: " << table.size()
+              << ")\n";
 
     return true;
 }

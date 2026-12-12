@@ -1,8 +1,9 @@
 #include "string.hpp"
 
-#include <spdlog/spdlog.h>
+#include <cctype>
+#include <sstream>
 
-#include <mahjong/core/utils.hpp>
+#include "mahjong/core/utils.hpp"
 
 namespace mahjong
 {
@@ -148,202 +149,211 @@ std::string to_string(const Block &block)
         tiles[block.min_tile] = 2;
     }
 
-    return fmt::format("[{} {}]", to_mpsz(tiles), BlockType::name(block.type));
+    std::ostringstream oss;
+    oss << "[" << to_mpsz(tiles) << " " << BlockType::name(block.type) << "]";
+    return oss.str();
 }
 
 std::string to_string(const Meld &meld)
 {
-    return fmt::format("[{} {}]", to_mpsz(meld.tiles), MeldType::name(meld.type));
+    std::ostringstream oss;
+    oss << "[" << to_mpsz(meld.tiles) << " " << MeldType::name(meld.type) << "]";
+    return oss.str();
 }
 
 std::string to_string(const TableConfig &table_config, const RoundState &round_state,
                       const TableState &table_state)
 {
-    std::string s;
+    std::ostringstream oss;
 #ifdef LANG_EN
-    s += u8"[Rule]\n";
+    oss << "[Rule]\n";
     for (auto rule : {RuleFlag::RedDora, RuleFlag::OpenTanyao}) {
-        s += fmt::format(u8"  {}: {}\n", RuleFlag::name(rule),
-                         (table_config.rule_flags & rule) ? u8"On" : u8"Off");
+        oss << "  " << RuleFlag::name(rule) << ": "
+            << ((table_config.rule_flags & rule) ? "On" : "Off") << "\n";
     }
 
     std::string round_wind;
     if (round_state.round_wind == Tile::East) {
-        round_wind = u8"East";
+        round_wind = "East";
     }
     else if (round_state.round_wind == Tile::South) {
-        round_wind = u8"South";
+        round_wind = "South";
     }
     else if (round_state.round_wind == Tile::West) {
-        round_wind = u8"West";
+        round_wind = "West";
     }
     else if (round_state.round_wind == Tile::North) {
-        round_wind = u8"North";
+        round_wind = "North";
     }
-    s += u8"[Round]\n";
-    s += fmt::format(u8"{} {}Kyoku {}Honba\n", round_wind, round_state.round_number,
-                     round_state.honba);
-    s += fmt::format(u8"Kyotaku: {}\n", table_state.kyotaku);
-    s += fmt::format(u8"Dora Indicators: {}\n", to_mpsz(table_state.dora_indicators));
+    oss << "[Round]\n"
+        << round_wind << " " << round_state.round_number << "Kyoku "
+        << round_state.honba << "Honba\n"
+        << "Kyotaku: " << table_state.kyotaku << "\n"
+        << "Dora Indicators: " << to_mpsz(table_state.dora_indicators) << "\n";
 #else
-    s += u8"[ルール]\n";
+    oss << "[ルール]\n";
     for (auto rule : {RuleFlag::RedDora, RuleFlag::OpenTanyao}) {
-        s += fmt::format(u8"  {}: {}\n", RuleFlag::name(rule),
-                         (table_config.rule_flags & rule) ? u8"有り" : u8"無し");
+        oss << "  " << RuleFlag::name(rule) << ": "
+            << ((table_config.rule_flags & rule) ? "有り" : "無し") << "\n";
     }
 
     std::string round_wind;
     if (round_state.round_wind == Tile::East) {
-        round_wind = u8"東";
+        round_wind = "東";
     }
     else if (round_state.round_wind == Tile::South) {
-        round_wind = u8"南";
+        round_wind = "南";
     }
     else if (round_state.round_wind == Tile::West) {
-        round_wind = u8"西";
+        round_wind = "西";
     }
     else if (round_state.round_wind == Tile::North) {
-        round_wind = u8"北";
+        round_wind = "北";
     }
-    s += u8"[場]\n";
-    s += fmt::format(u8"{}{}局{}本場\n", round_wind, round_state.round_number,
-                     round_state.honba);
-    s += fmt::format(u8"供託棒: {}本\n", table_state.kyotaku);
-    s += fmt::format(u8"ドラ表示牌: {}\n", to_mpsz(table_state.dora_indicators));
+    oss << "[場]\n"
+        << round_wind << round_state.round_number << "局" << round_state.honba
+        << "本場\n"
+        << "供託棒: " << table_state.kyotaku << "本\n"
+        << "ドラ表示牌: " << to_mpsz(table_state.dora_indicators) << "\n";
 #endif
 
-    return s;
+    return oss.str();
 }
 
 std::string to_string(const PlayerState &player)
 {
-    std::string s;
+    std::ostringstream oss;
 
 #ifdef LANG_EN
-    s += fmt::format(u8"Hand: {}\n", to_mpsz(player.hand));
-    s += u8"Melds: ";
+    oss << "Hand: " << to_mpsz(player.hand) << "\n";
+    oss << "Melds: ";
     for (const auto &meld : player.melds) {
-        s += to_string(meld);
+        oss << to_string(meld);
     }
-    s += u8"\n";
-    s += fmt::format(u8"Seat wind: {}\n", Tile::name(player.seat_wind));
+    oss << "\n";
+    oss << "Seat wind: " << Tile::name(player.seat_wind) << "\n";
 #else
-    s += fmt::format(u8"手牌: {}\n", to_mpsz(player.hand));
-    s += u8"副露牌: ";
+    oss << "手牌: " << to_mpsz(player.hand) << "\n";
+    oss << "副露牌: ";
     for (const auto &meld : player.melds) {
-        s += to_string(meld);
+        oss << to_string(meld);
     }
-    s += u8"\n";
-    s += fmt::format(u8"自風: {}\n", Tile::name(player.seat_wind));
+    oss << "\n";
+    oss << "自風: " << Tile::name(player.seat_wind) << "\n";
 #endif
 
-    return s;
+    return oss.str();
 }
 
 std::string to_string(const ScoreResult &result)
 {
-    std::string s;
+    std::ostringstream oss;
 
 #ifdef LANG_EN
     if (!result.success) {
-        s += fmt::format(u8"Error: {}\n", result.err_msg);
-        return s;
+        oss << "Error: " << result.err_msg << "\n";
+        return oss.str();
     }
 
-    s += u8"[ScoreResult]\n";
+    oss << "[ScoreResult]\n";
 
     if (result.han > 0) {
-        s += u8"Blocks: ";
+        oss << "Blocks: ";
         for (const auto &block : result.blocks) {
-            s += to_string(block);
+            oss << to_string(block);
         }
-        s += u8"\n";
-        s += fmt::format(u8"Wait: {}\n", WaitType::name(result.wait_type));
+        oss << "\n";
+        oss << "Wait: " << WaitType::name(result.wait_type) << "\n";
 
         // 役
-        s += u8"Yaku:\n";
+        oss << "Yaku:\n";
         for (auto &[yaku, han] : result.yaku_list) {
-            s += fmt::format(u8" {} {}fan\n", Yaku::name(yaku), han);
+            oss << " " << Yaku::name(yaku) << " " << han << "fan\n";
         }
 
         // 飜、符
-        s += fmt::format("{}fu{}han {}\n", result.fu, result.han,
-                         result.score_limit != ScoreLimit::Null
-                             ? ScoreLimit::name(result.score_limit)
-                             : "");
+        oss << result.fu << "fu" << result.han << "han "
+            << (result.score_limit != ScoreLimit::Null
+                    ? ScoreLimit::name(result.score_limit)
+                    : "")
+            << "\n";
     }
     else {
         // 流し満貫、役満
-        s += "Yaku:\n";
-        for (auto &[yaku, _] : result.yaku_list)
-            s += fmt::format(" {}\n", Yaku::name(yaku));
-        s += fmt::format("{}\n", ScoreLimit::name(result.score_limit));
+        oss << "Yaku:\n";
+        for (auto &[yaku, _] : result.yaku_list) {
+            oss << " " << Yaku::name(yaku) << "\n";
+        }
+        oss << ScoreLimit::name(result.score_limit) << "\n";
     }
 
     if (result.payments.size() == 3) {
-        s += fmt::format(u8"Winner score: {}, Dealer payment: {}, Non-dealer payment: {}\n",
-                         result.payments[0], result.payments[1], result.payments[2]);
+        oss << "Winner score: " << result.payments[0]
+            << ", Dealer payment: " << result.payments[1]
+            << ", Non-dealer payment: " << result.payments[2] << "\n";
     }
     else if (result.payments.size() == 2) {
-        s += fmt::format(u8"Winner score: {}, Payment: {}\n", result.payments[0],
-                         result.payments[1]);
+        oss << "Winner score: " << result.payments[0]
+            << ", Payment: " << result.payments[1] << "\n";
     }
     else {
-        s += fmt::format(u8"Winner score: {}, Discarder payment: {}\n", result.payments[0],
-                         result.payments[1]);
+        oss << "Winner score: " << result.payments[0]
+            << ", Discarder payment: " << result.payments[1] << "\n";
     }
 #else
     if (!result.success) {
-        s += fmt::format(u8"エラー: {}\n", result.err_msg);
-        return s;
+        oss << "エラー: " << result.err_msg << "\n";
+        return oss.str();
     }
 
-    s += u8"[結果]\n";
+    oss << "[結果]\n";
 
     if (result.han > 0) {
-        s += u8"面子構成: ";
+        oss << "面子構成: ";
         for (const auto &block : result.blocks) {
-            s += to_string(block);
+            oss << to_string(block);
         }
-        s += u8"\n";
-        s += fmt::format(u8"待ち: {}\n", WaitType::name(result.wait_type));
+        oss << "\n";
+        oss << "待ち: " << WaitType::name(result.wait_type) << "\n";
 
         // 役
-        s += u8"役:\n";
+        oss << "役:\n";
         for (auto &[yaku, han] : result.yaku_list) {
-            s += fmt::format(u8" {} {}翻\n", Yaku::name(yaku), han);
+            oss << " " << Yaku::name(yaku) << " " << han << "翻\n";
         }
 
         // 飜、符
-        s += fmt::format("{}符{}翻 {}\n", result.fu, result.han,
-                         result.score_limit != ScoreLimit::Null
-                             ? ScoreLimit::name(result.score_limit)
-                             : "");
+        oss << result.fu << "符" << result.han << "翻 "
+            << (result.score_limit != ScoreLimit::Null
+                    ? ScoreLimit::name(result.score_limit)
+                    : "")
+            << "\n";
     }
     else {
         // 流し満貫、役満
-        s += "役:\n";
-        for (auto &[yaku, _] : result.yaku_list)
-            s += fmt::format(" {}\n", Yaku::name(yaku));
-        s += fmt::format("{}\n", ScoreLimit::name(result.score_limit));
+        oss << "役:\n";
+        for (auto &[yaku, _] : result.yaku_list) {
+            oss << " " << Yaku::name(yaku) << "\n";
+        }
+        oss << ScoreLimit::name(result.score_limit) << "\n";
     }
 
     if (result.payments.size() == 3) {
-        s += fmt::format(
-            u8"和了者の獲得点数: {}点, 親の支払い点数: {}点, 子の支払い点数: {}点\n",
-            result.payments[0], result.payments[1], result.payments[2]);
+        oss << "和了者の獲得点数: " << result.payments[0]
+            << "点, 親の支払い点数: " << result.payments[1]
+            << "点, 子の支払い点数: " << result.payments[2] << "点\n";
     }
     else if (result.payments.size() == 2) {
-        s += fmt::format(u8"和了者の獲得点数: {}点, 支払い点数: {}点\n",
-                         result.payments[0], result.payments[1]);
+        oss << "和了者の獲得点数: " << result.payments[0]
+            << "点, 支払い点数: " << result.payments[1] << "点\n";
     }
     else {
-        s += fmt::format(u8"和了者の獲得点数: {}点, 放銃者の支払い点数: {}点\n",
-                         result.payments[0], result.payments[1]);
+        oss << "和了者の獲得点数: " << result.payments[0]
+            << "点, 放銃者の支払い点数: " << result.payments[1] << "点\n";
     }
 #endif
 
-    return s;
+    return oss.str();
 }
 
 } // namespace mahjong

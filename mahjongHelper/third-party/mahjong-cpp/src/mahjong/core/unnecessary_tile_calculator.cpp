@@ -15,7 +15,7 @@
 #include <numeric>   // accumulate
 #include <stdexcept> // invalid_argument
 
-#include <spdlog/spdlog.h>
+#include <sstream>
 
 #include "mahjong/core/string.hpp"
 #include "mahjong/core/utils.hpp"
@@ -66,22 +66,27 @@ std::tuple<int, int, int64_t> UnnecessaryTileCalculator::calc(const Hand &hand,
     bool is_valid_count =
         std::any_of(hand.begin(), hand.end(), [](int x) { return x < 0 || x > 4; });
     if (num_tiles % 3 == 0 || num_tiles > 14 || is_valid_count) {
-        throw std::invalid_argument(
-            fmt::format(u8"Invalid hand {} passed.", to_mpsz(hand)));
+        std::ostringstream oss;
+        oss << "Invalid hand " << to_mpsz(hand) << " passed.";
+        throw std::invalid_argument(oss.str());
     }
 
     if (num_melds < 0 || num_melds > 4) {
-        throw std::invalid_argument(
-            fmt::format(u8"Invalid num_melds {} passed.", num_melds));
+        std::ostringstream oss;
+        oss << "Invalid num_melds " << num_melds << " passed.";
+        throw std::invalid_argument(oss.str());
     }
 
     if (type < 0 || type > 7) {
-        throw std::invalid_argument(fmt::format(u8"Invalid type {} passed.", type));
+        std::ostringstream oss;
+        oss << "Invalid type " << type << " passed.";
+        throw std::invalid_argument(oss.str());
     }
 
     if (game_mode == GameMode::Sanma && has_sanma_disabled_tiles(hand)) {
-        throw std::invalid_argument(
-            fmt::format(u8"Invalid Sanma hand {} passed.", to_mpsz(hand)));
+        std::ostringstream oss;
+        oss << "Invalid Sanma hand " << to_mpsz(hand) << " passed.";
+        throw std::invalid_argument(oss.str());
     }
 #endif // CHECK_ARGUMENTS
 
