@@ -30,7 +30,7 @@ if(MSVC)
 endif()
 
 # cJSON (vendored in third-party/cJSON)
-set(CJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cJSON")
+set(CJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cjson")
 if(NOT TARGET cjson)
   add_library(cjson STATIC "${CJSON_DIR}/cJSON.c")
   target_include_directories(cjson PUBLIC
