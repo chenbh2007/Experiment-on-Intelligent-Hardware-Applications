@@ -201,29 +201,52 @@ if(BUILD_CLIENT)
         )
     endif()
 
+    # ---------- Plane heqie engine (mahjong-cpp) ----------
+    add_subdirectory(third-party/mahjong-cpp)
+
     # ---------- Client executables ----------
     add_executable(mahjongCalculater
-        mahjongCalculater.cpp
+        mahjongCalculator.cpp
     )
-    target_link_libraries(mahjongCalculater PRIVATE
-        infer_backend
-        yolo_preprocess
-        yolo_decode
-        detect_roi
-        mahjong_calculator
-        Threads::Threads
+    add_executable(agariCalculator
+        agariCalculator.cpp
     )
+
     if(ON_BOARD)
         add_subdirectory(OLEDDriver)
-        target_link_libraries(mahjongCalculater PRIVATE oled_driver)
-        target_compile_definitions(mahjongCalculater PRIVATE ON_BOARD)
     endif()
-    if(XWINDOW_FORWARD)
-        target_compile_definitions(mahjongCalculater PRIVATE XWINDOW_FORWARD)
-    endif()
-    if(Release)
-        target_compile_definitions(mahjongCalculater PRIVATE Release)
-    endif()
+
+    foreach(_app_target IN ITEMS mahjongCalculater agariCalculator)
+        target_link_libraries(${_app_target} PRIVATE
+            infer_backend
+            yolo_preprocess
+            yolo_decode
+            detect_roi
+            mahjong_calculator
+            Threads::Threads
+        )
+        if(ON_BOARD)
+            target_link_libraries(${_app_target} PRIVATE oled_driver)
+            target_compile_definitions(${_app_target} PRIVATE ON_BOARD)
+        endif()
+        if(XWINDOW_FORWARD)
+            target_compile_definitions(${_app_target} PRIVATE XWINDOW_FORWARD)
+        endif()
+        if(Release)
+            target_compile_definitions(${_app_target} PRIVATE Release)
+        endif()
+    endforeach()
+
+    target_link_libraries(mahjongCalculater PRIVATE mahjong-cpp)
+    add_custom_command(TARGET mahjongCalculater POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/suits_table.bin"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/honors_table.bin"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/suits_patterns.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/honors_patterns.json"
+            "$<TARGET_FILE_DIR:mahjongCalculater>"
+        COMMENT "Copying mahjong-cpp runtime lookup tables"
+    )
 
     add_executable(prelabel_video
         prelabel_video.cpp
@@ -234,7 +257,7 @@ if(BUILD_CLIENT)
         yolo_decode
     )
 
-    foreach(_client_target IN ITEMS mahjongCalculater prelabel_video)
+    foreach(_client_target IN ITEMS mahjongCalculater agariCalculator prelabel_video)
         target_include_directories(${_client_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
         if(TARGET opencv_core AND TARGET opencv_imgproc AND TARGET opencv_videoio AND TARGET opencv_highgui)
             target_link_libraries(${_client_target} PRIVATE
