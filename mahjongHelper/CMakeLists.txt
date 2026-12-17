@@ -47,7 +47,10 @@ if(BUILD_ROI)
         detectROI.hpp
         detectROI.cpp
     )
-    target_include_directories(detect_roi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_include_directories(detect_roi PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/src"
+    )
     target_link_libraries(detect_roi PUBLIC yolo_decode mahjong_calculator)
 
     if(BUILD_ROI_TESTS)
