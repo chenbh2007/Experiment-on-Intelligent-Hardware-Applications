@@ -1162,6 +1162,133 @@ void test_dora_indicator_finder(const std::map<int64_t, std::string>& data_map) 
     }
 }
 
+void test_convert_to_mahjong_melds(const std::map<int64_t, std::string>& data_map) {
+    mahjongROI::init_label_map(data_map);
+    assert(mahjongROI::tile_label_map.at(label_for(data_map, "0m")) == mahjong::Tile::RedManzu5);
+    assert(mahjongROI::tile_label_map.at(label_for(data_map, "0p")) == mahjong::Tile::RedPinzu5);
+    assert(mahjongROI::tile_label_map.at(label_for(data_map, "0s")) == mahjong::Tile::RedSouzu5);
+    assert(mahjongROI::tile_label_map.at(label_for(data_map, "5m")) == mahjong::Tile::Manzu5);
+    assert(mahjongROI::tile_label_map.at(label_for(data_map, "1z")) == mahjong::Tile::East);
+    assert(mahjongROI::tile_label_map.at(label_for(data_map, "7z")) == mahjong::Tile::RedDragon);
+    assert(mahjongROI::tile_label_map.find(label_for(data_map, "back")) ==
+           mahjongROI::tile_label_map.end());
+
+    // 1. Chi with red five: 4s(V) 0s(H) 6s(V) -> sorted ascending, discarded RedSouzu5
+    {
+        ROIContext ctx;
+        ctx.add(make_tile(100, 192, kVW, kVH, label_for(data_map, "4s")));
+        ctx.add(make_tile(152, 200, kHW, kHH, label_for(data_map, "0s")));
+        ctx.add(make_tile(204, 192, kVW, kVH, label_for(data_map, "6s")));
+        std::vector<mahjong::Meld> melds;
+        assert(ctx.convertTo_fuuro(0, melds));
+        assert(melds.size() == 1);
+        assert(melds[0].type == mahjong::MeldType::Chi);
+        assert((melds[0].tiles == std::vector<int>{
+            mahjong::Tile::Souzu4, mahjong::Tile::RedSouzu5, mahjong::Tile::Souzu6}));
+        assert(melds[0].discarded_tile == mahjong::Tile::RedSouzu5);
+        assert(melds[0].from == mahjong::SeatType::Kamicha);
+    }
+
+    // 2. Chi unordered: 8s(H) 7s(V) 9s(V) -> sorted ascending 7s 8s 9s
+    {
+        ROIContext ctx;
+        ctx.add(make_tile(100, 200, kHW, kHH, label_for(data_map, "8s")));
+        ctx.add(make_tile(152, 192, kVW, kVH, label_for(data_map, "7s")));
+        ctx.add(make_tile(196, 192, kVW, kVH, label_for(data_map, "9s")));
+        std::vector<mahjong::Meld> melds;
+        assert(ctx.convertTo_fuuro(0, melds));
+        assert(melds.size() == 1);
+        assert(melds[0].type == mahjong::MeldType::Chi);
+        assert((melds[0].tiles == std::vector<int>{
+            mahjong::Tile::Souzu7, mahjong::Tile::Souzu8, mahjong::Tile::Souzu9}));
+        assert(melds[0].discarded_tile == mahjong::Tile::Souzu8);
+        assert(melds[0].from == mahjong::SeatType::Kamicha);
+    }
+
+    // 3. Pon with red five: 5p(V) 0p(V) 5p(H) -> normal before red, Shimocha
+    {
+        ROIContext ctx;
+        ctx.add(make_tile(100, 192, kVW, kVH, label_for(data_map, "5p")));
+        ctx.add(make_tile(144, 192, kVW, kVH, label_for(data_map, "0p")));
+        ctx.add(make_tile(196, 200, kHW, kHH, label_for(data_map, "5p")));
+        std::vector<mahjong::Meld> melds;
+        assert(ctx.convertTo_fuuro(2, melds));
+        assert(melds.size() == 1);
+        assert(melds[0].type == mahjong::MeldType::Pon);
+        assert((melds[0].tiles == std::vector<int>{
+            mahjong::Tile::Pinzu5, mahjong::Tile::Pinzu5, mahjong::Tile::RedPinzu5}));
+        assert(melds[0].discarded_tile == mahjong::Tile::Pinzu5);
+        assert(melds[0].from == mahjong::SeatType::Shimocha);
+    }
+
+    // 4. Daiminkan: 3p(V) 3p(H) 3p(V) 3p(V) -> Daiminkan, Toimen
+    {
+        ROIContext ctx;
+        ctx.add(make_tile(100, 192, kVW, kVH, label_for(data_map, "3p")));
+        ctx.add(make_tile(152, 200, kHW, kHH, label_for(data_map, "3p")));
+        ctx.add(make_tile(204, 192, kVW, kVH, label_for(data_map, "3p")));
+        ctx.add(make_tile(248, 192, kVW, kVH, label_for(data_map, "3p")));
+        std::vector<mahjong::Meld> melds;
+        assert(ctx.convertTo_fuuro(0, melds));
+        assert(melds.size() == 1);
+        assert(melds[0].type == mahjong::MeldType::Daiminkan);
+        assert((melds[0].tiles == std::vector<int>{
+            mahjong::Tile::Pinzu3, mahjong::Tile::Pinzu3,
+            mahjong::Tile::Pinzu3, mahjong::Tile::Pinzu3}));
+        assert(melds[0].discarded_tile == mahjong::Tile::Pinzu3);
+        assert(melds[0].from == mahjong::SeatType::Toimen);
+    }
+
+    // 5. Kakan with red five: 0m(H) + 5m(H) stacked + 5m(V) 5m(V) -> Kakan, Kamicha
+    {
+        ROIContext ctx;
+        ctx.add(make_tile(100, 200, kHW, kHH, label_for(data_map, "0m")));
+        ctx.add(make_tile(100, 155, kHW, kHH, label_for(data_map, "5m")));
+        ctx.add(make_tile(152, 192, kVW, kVH, label_for(data_map, "5m")));
+        ctx.add(make_tile(196, 192, kVW, kVH, label_for(data_map, "5m")));
+        std::vector<mahjong::Meld> melds;
+        assert(ctx.convertTo_fuuro(0, melds));
+        assert(melds.size() == 1);
+        assert(melds[0].type == mahjong::MeldType::Kakan);
+        assert((melds[0].tiles == std::vector<int>{
+            mahjong::Tile::Manzu5, mahjong::Tile::Manzu5,
+            mahjong::Tile::Manzu5, mahjong::Tile::RedManzu5}));
+        assert(melds[0].discarded_tile == mahjong::Tile::RedManzu5);
+        assert(melds[0].from == mahjong::SeatType::Kamicha);
+    }
+
+    // 6. Ankan with red five: back 5s 0s back -> Ankan, 4 tiles, Self
+    {
+        ROIContext ctx;
+        ctx.add(make_tile(100, 200, kVW, kVH, label_for(data_map, "back")));
+        ctx.add(make_tile(144, 200, kVW, kVH, label_for(data_map, "5s")));
+        ctx.add(make_tile(188, 200, kVW, kVH, label_for(data_map, "0s")));
+        ctx.add(make_tile(232, 200, kVW, kVH, label_for(data_map, "back")));
+        std::vector<mahjong::Meld> melds;
+        assert(ctx.convertTo_fuuro(0, melds));
+        assert(melds.size() == 1);
+        assert(melds[0].type == mahjong::MeldType::Ankan);
+        assert((melds[0].tiles == std::vector<int>{
+            mahjong::Tile::Souzu5, mahjong::Tile::Souzu5,
+            mahjong::Tile::Souzu5, mahjong::Tile::RedSouzu5}));
+        assert(melds[0].discarded_tile == mahjong::Tile::Null);
+        assert(melds[0].from == mahjong::SeatType::Self);
+    }
+
+    // 7. Negative case clears out_melds and returns false
+    {
+        ROIContext ctx;
+        ctx.add(make_tile(100, 200, kVW, kVH, label_for(data_map, "1m")));
+        ctx.add(make_tile(144, 200, kVW, kVH, label_for(data_map, "1m")));
+        std::vector<mahjong::Meld> melds = {
+            mahjong::Meld{mahjong::MeldType::Pon,
+                          {mahjong::Tile::East, mahjong::Tile::East, mahjong::Tile::East},
+                          mahjong::Tile::East, mahjong::SeatType::Kamicha}};
+        assert(!ctx.convertTo_fuuro(0, melds));
+        assert(melds.empty());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1174,6 +1301,7 @@ int main() {
     test_waiting_hand_hais(data_map);
     test_rotated_90(data_map);
     test_dora_indicator_finder(data_map);
+    test_convert_to_mahjong_melds(data_map);
     test_tile_tracker();
     std::cout << "All detectROI tests passed." << std::endl;
     return 0;
