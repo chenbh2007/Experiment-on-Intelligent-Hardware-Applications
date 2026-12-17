@@ -61,7 +61,8 @@ void handler(int sig){
 }
 
 int obbmap(const yolo::obb &hai){
-    return (hai.label>=37)?-1:(hai.label+34)%37;
+    const auto it=mahjongROI::tile_label_map.find(hai.label);
+    return (it==mahjongROI::tile_label_map.end())?-1:it->second;
 }
 
 int fuurosig2meldtype(const agariCalculator::fuuro &ori){
