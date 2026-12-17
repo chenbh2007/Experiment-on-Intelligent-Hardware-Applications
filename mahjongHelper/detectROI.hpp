@@ -25,8 +25,9 @@ namespace mahjongROI{
         std::array<std::vector<std::vector<size_t> >,kNumFindTypes> slices{};
         std::vector<yolo::obb> hais{};
         bool is_same_group(size_t a,size_t b,TFind type);
-        float compute_horizontal_threshold() const;
-        bool is_horizontal(size_t idx, float threshold) const;
+        float compute_sideways_threshold(const std::vector<size_t>& group_index,
+                                         bool rotated_90) const;
+        bool is_sideways(size_t idx, float threshold, bool rotated_90) const;
     public:
         size_t find(size_t target,TFind type);
         void add(yolo::obb hai);
@@ -35,10 +36,17 @@ namespace mahjongROI{
         yolo::obb get(size_t index) const;
         std::vector<yolo::obb> get(const std::vector<size_t>& index) const;
         size_t size() const;
-        std::vector<agariCalculator::fuuro> convertTo_fuuro(size_t index);
+        std::vector<agariCalculator::fuuro> convertTo_fuuro(
+            size_t index,
+            bool rotated_90 = false);
         std::vector<agariCalculator::hai> convertTo_hand_hais(
             size_t index,
-            std::optional<agariCalculator::hai>* agari_hai = nullptr);
+            std::optional<agariCalculator::hai>* agari_hai = nullptr,
+            bool rotated_90 = false);
+        std::vector<agariCalculator::hai> convertTo_waiting_hand_hais(
+            size_t index,
+            bool rotated_90 = false);
+        const std::vector<yolo::obb> dora_indicator_finder();
     };
 }
 

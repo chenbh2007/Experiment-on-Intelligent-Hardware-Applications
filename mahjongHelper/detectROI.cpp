@@ -119,25 +119,34 @@ namespace mahjongROI{
     size_t ROIContext::size() const{
         return hais.size();
     }
-    float ROIContext::compute_horizontal_threshold() const{
-        std::vector<float> ratios;
-        ratios.reserve(hais.size());
-        for (const auto& h:hais){
-            const cv::Rect box=h.box.boundingRect();
+    float ROIContext::compute_sideways_threshold(const std::vector<size_t>& group_index,
+                                                 bool rotated_90) const{
+        std::vector<float> normal_ratios;
+        normal_ratios.reserve(group_index.size());
+        for (size_t idx:group_index){
+            const cv::Rect box=hais[idx].box.boundingRect();
             if (box.width>0&&box.height>0){
-                ratios.push_back(static_cast<float>(box.width)/
-                                 static_cast<float>(box.height));
+                const float r=rotated_90
+                    ? static_cast<float>(box.height)/static_cast<float>(box.width)
+                    : static_cast<float>(box.width)/static_cast<float>(box.height);
+                if (r<1.05f){
+                    normal_ratios.push_back(r);
+                }
             }
         }
-        if (ratios.empty()){
+        if (normal_ratios.empty()){
             return 1.10f;
         }
-        std::sort(ratios.begin(),ratios.end());
-        const float lower_median=ratios[(ratios.size()-1)/2];
+        std::sort(normal_ratios.begin(),normal_ratios.end());
+        const float lower_median=normal_ratios[(normal_ratios.size()-1)/2];
         return std::max(1.10f,lower_median*1.25f);
     }
-    bool ROIContext::is_horizontal(size_t idx, float threshold) const{
+    bool ROIContext::is_sideways(size_t idx, float threshold, bool rotated_90) const{
         const cv::Rect box=hais[idx].box.boundingRect();
+        if (rotated_90){
+            return box.width>0&&
+                   static_cast<float>(box.height)>static_cast<float>(box.width)*threshold;
+        }
         return box.height>0&&
                static_cast<float>(box.width)>static_cast<float>(box.height)*threshold;
     }
@@ -145,13 +154,13 @@ namespace mahjongROI{
     namespace{
         struct MeldUnit{
             std::vector<size_t> tiles;
-            float center_x=0.0f;
-            bool is_horiz=false;
-            size_t col_id=0;
+            float primary_coord=0.0f;
+            bool is_sideways=false;
+            size_t stack_id=0;
         };
-        struct RowData{
+        struct LineData{
             std::vector<MeldUnit> units;
-            float avg_y=0.0f;
+            float avg_secondary=0.0f;
             size_t total_tiles=0;
         };
 
@@ -170,7 +179,7 @@ namespace mahjongROI{
             for (size_t i=start;i<end;++i){
                 const auto& u=units[i];
                 total_tiles+=u.tiles.size();
-                if (u.is_horiz){
+                if (u.is_sideways){
                     ++horiz_units;
                 }
                 if (u.tiles.size()==2){
@@ -272,7 +281,9 @@ namespace mahjongROI{
         }
     }  // namespace
 
-    std::vector<agariCalculator::fuuro> ROIContext::convertTo_fuuro(size_t index){
+    std::vector<agariCalculator::fuuro> ROIContext::convertTo_fuuro(
+        size_t index,
+        bool rotated_90){
         if (index>=hais.size()){
             return {};
         }
@@ -281,73 +292,82 @@ namespace mahjongROI{
             return {};
         }
 
-        const float h_thresh=compute_horizontal_threshold();
-        std::map<size_t,std::vector<size_t>> raw_rows;
+        const TFind line_axis=rotated_90?TFind::column:TFind::row;
+        const TFind stack_axis=rotated_90?TFind::row:TFind::column;
+        auto primary_coord=[this,rotated_90](size_t idx){
+            return rotated_90?hais[idx].box.center.y:hais[idx].box.center.x;
+        };
+        auto secondary_coord=[this,rotated_90](size_t idx){
+            return rotated_90?hais[idx].box.center.x:hais[idx].box.center.y;
+        };
+
+        const float s_thresh=compute_sideways_threshold(group_index,rotated_90);
+        std::map<size_t,std::vector<size_t>> raw_lines;
         for (size_t tile_idx:group_index){
-            raw_rows[find(tile_idx,TFind::row)].push_back(tile_idx);
+            raw_lines[find(tile_idx,line_axis)].push_back(tile_idx);
         }
 
-        std::vector<RowData> base_rows;
-        std::vector<RowData> orphan_rows;
-        for (const auto& [row_id,row_tiles]:raw_rows){
-            (void)row_id;
-            RowData row;
-            float sum_y=0.0f;
-            std::map<size_t,std::vector<size_t>> horiz_by_col;
-            for (size_t tile_idx:row_tiles){
-                sum_y+=hais[tile_idx].box.center.y;
-                if (is_horizontal(tile_idx,h_thresh)){
-                    horiz_by_col[find(tile_idx,TFind::column)].push_back(tile_idx);
+        std::vector<LineData> base_lines;
+        std::vector<LineData> orphan_lines;
+        for (const auto& [line_id,line_tiles]:raw_lines){
+            (void)line_id;
+            LineData line;
+            float sum_secondary=0.0f;
+            std::map<size_t,std::vector<size_t>> sideways_by_stack;
+            for (size_t tile_idx:line_tiles){
+                sum_secondary+=secondary_coord(tile_idx);
+                if (is_sideways(tile_idx,s_thresh,rotated_90)){
+                    sideways_by_stack[find(tile_idx,stack_axis)].push_back(tile_idx);
                 }
                 else{
                     MeldUnit u;
                     u.tiles={tile_idx};
-                    u.center_x=hais[tile_idx].box.center.x;
-                    u.is_horiz=false;
-                    u.col_id=find(tile_idx,TFind::column);
-                    row.units.push_back(std::move(u));
+                    u.primary_coord=primary_coord(tile_idx);
+                    u.is_sideways=false;
+                    u.stack_id=find(tile_idx,stack_axis);
+                    line.units.push_back(std::move(u));
                 }
             }
-            for (const auto& [col_id,htiles]:horiz_by_col){
-                if (htiles.size()>2){
+            for (const auto& [stack_id,stiles]:sideways_by_stack){
+                if (stiles.size()>2){
                     return {};
                 }
                 MeldUnit u;
-                u.tiles=htiles;
-                u.is_horiz=true;
-                u.col_id=col_id;
-                if (htiles.size()==2){
-                    const auto it0=label_map.find(static_cast<int64_t>(hais[htiles[0]].label));
-                    const auto it1=label_map.find(static_cast<int64_t>(hais[htiles[1]].label));
+                u.tiles=stiles;
+                u.is_sideways=true;
+                u.stack_id=stack_id;
+                if (stiles.size()==2){
+                    const auto it0=label_map.find(static_cast<int64_t>(hais[stiles[0]].label));
+                    const auto it1=label_map.find(static_cast<int64_t>(hais[stiles[1]].label));
                     if (it0==label_map.end()||it1==label_map.end()||
                         !agariCalculator::hai_equal(it0->second,it1->second)){
                         return {};
                     }
-                    u.center_x=(hais[htiles[0]].box.center.x+
-                                hais[htiles[1]].box.center.x)*0.5f;
+                    u.primary_coord=(primary_coord(stiles[0])+
+                                     primary_coord(stiles[1]))*0.5f;
                 }
                 else{
-                    u.center_x=hais[htiles[0]].box.center.x;
+                    u.primary_coord=primary_coord(stiles[0]);
                 }
-                row.units.push_back(std::move(u));
+                line.units.push_back(std::move(u));
             }
-            row.total_tiles=row_tiles.size();
-            row.avg_y=sum_y/static_cast<float>(row_tiles.size());
-            if (row.total_tiles==1){
-                orphan_rows.push_back(std::move(row));
+            line.total_tiles=line_tiles.size();
+            line.avg_secondary=sum_secondary/static_cast<float>(line_tiles.size());
+            if (line.total_tiles==1){
+                orphan_lines.push_back(std::move(line));
             }
             else{
-                base_rows.push_back(std::move(row));
+                base_lines.push_back(std::move(line));
             }
         }
 
-        if (base_rows.empty()){
+        if (base_lines.empty()){
             return {};
         }
 
-        for (const auto& orphan:orphan_rows){
+        for (const auto& orphan:orphan_lines){
             if (orphan.units.size()!=1||orphan.units[0].tiles.size()!=1||
-                !orphan.units[0].is_horiz){
+                !orphan.units[0].is_sideways){
                 return {};
             }
             const size_t orphan_tile=orphan.units[0].tiles[0];
@@ -356,16 +376,16 @@ namespace mahjongROI{
                 return {};
             }
             bool merged=false;
-            for (auto& base:base_rows){
+            for (auto& base:base_lines){
                 for (auto& u:base.units){
-                    if (u.is_horiz&&u.tiles.size()==1&&
-                        u.col_id==orphan.units[0].col_id){
+                    if (u.is_sideways&&u.tiles.size()==1&&
+                        u.stack_id==orphan.units[0].stack_id){
                         const auto base_it=
                             label_map.find(static_cast<int64_t>(hais[u.tiles[0]].label));
                         if (base_it!=label_map.end()&&
                             agariCalculator::hai_equal(base_it->second,orphan_it->second)){
                             u.tiles.push_back(orphan_tile);
-                            u.center_x=(u.center_x+orphan.units[0].center_x)*0.5f;
+                            u.primary_coord=(u.primary_coord+orphan.units[0].primary_coord)*0.5f;
                             base.total_tiles+=1;
                             merged=true;
                             break;
@@ -381,30 +401,31 @@ namespace mahjongROI{
             }
         }
 
-        std::sort(base_rows.begin(),base_rows.end(),
-                  [](const RowData& a,const RowData& b){
-                      return a.avg_y<b.avg_y;
+        std::sort(base_lines.begin(),base_lines.end(),
+                  [](const LineData& a,const LineData& b){
+                      return a.avg_secondary<b.avg_secondary;
                   });
 
         std::vector<agariCalculator::fuuro> result;
-        for (auto& row:base_rows){
-            std::sort(row.units.begin(),row.units.end(),
+        for (auto& line:base_lines){
+            std::sort(line.units.begin(),line.units.end(),
                       [](const MeldUnit& a,const MeldUnit& b){
-                          return a.center_x<b.center_x;
+                          return a.primary_coord<b.primary_coord;
                       });
-            std::vector<bool> failed(row.units.size()+1,false);
-            std::vector<agariCalculator::fuuro> row_result;
-            if (!partition_row(row.units,0,hais,failed,row_result)){
+            std::vector<bool> failed(line.units.size()+1,false);
+            std::vector<agariCalculator::fuuro> line_result;
+            if (!partition_row(line.units,0,hais,failed,line_result)){
                 return {};
             }
-            result.insert(result.end(),row_result.begin(),row_result.end());
+            result.insert(result.end(),line_result.begin(),line_result.end());
         }
         return result;
     }
 
     std::vector<agariCalculator::hai> ROIContext::convertTo_hand_hais(
         size_t index,
-        std::optional<agariCalculator::hai>* agari_hai){
+        std::optional<agariCalculator::hai>* agari_hai,
+        bool rotated_90){
         if (agari_hai!=nullptr){
             *agari_hai=std::nullopt;
         }
@@ -416,28 +437,31 @@ namespace mahjongROI{
             group_index.size()%3!=2){
             return {};
         }
-        if (get_count(index,TFind::row)!=group_index.size()){
+        const TFind line_axis=rotated_90?TFind::column:TFind::row;
+        if (get_count(index,line_axis)!=group_index.size()){
             return {};
         }
 
-        const float h_thresh=compute_horizontal_threshold();
+        const float s_thresh=compute_sideways_threshold(group_index,rotated_90);
         std::sort(group_index.begin(),group_index.end(),
-                  [this](size_t a,size_t b){
-                      return hais[a].box.center.x<hais[b].box.center.x;
+                  [this,rotated_90](size_t a,size_t b){
+                      return rotated_90
+                          ? (hais[a].box.center.y<hais[b].box.center.y)
+                          : (hais[a].box.center.x<hais[b].box.center.x);
                   });
 
         std::vector<agariCalculator::hai> result;
         result.reserve(group_index.size());
-        size_t horiz_count=0;
+        size_t sideways_count=0;
         std::optional<agariCalculator::hai> detected_agari=std::nullopt;
         for (size_t tile_idx:group_index){
             const auto it=label_map.find(static_cast<int64_t>(hais[tile_idx].label));
             if (it==label_map.end()){
                 return {};
             }
-            if (is_horizontal(tile_idx,h_thresh)){
-                ++horiz_count;
-                if (horiz_count>1){
+            if (is_sideways(tile_idx,s_thresh,rotated_90)){
+                ++sideways_count;
+                if (sideways_count>1){
                     return {};
                 }
                 detected_agari=it->second;
@@ -446,6 +470,549 @@ namespace mahjongROI{
         }
         if (agari_hai!=nullptr){
             *agari_hai=detected_agari;
+        }
+        return result;
+    }
+
+    std::vector<agariCalculator::hai> ROIContext::convertTo_waiting_hand_hais(
+        size_t index,
+        bool rotated_90){
+        if (index>=hais.size()){
+            return {};
+        }
+        auto group_index=get_slice_index(index,TFind::group);
+        if (group_index.empty()||group_index.size()>13||
+            group_index.size()%3!=1){
+            return {};
+        }
+        const TFind line_axis=rotated_90?TFind::column:TFind::row;
+        if (get_count(index,line_axis)!=group_index.size()){
+            return {};
+        }
+
+        const float s_thresh=compute_sideways_threshold(group_index,rotated_90);
+        std::sort(group_index.begin(),group_index.end(),
+                  [this,rotated_90](size_t a,size_t b){
+                      return rotated_90
+                          ? (hais[a].box.center.y<hais[b].box.center.y)
+                          : (hais[a].box.center.x<hais[b].box.center.x);
+                  });
+
+        std::vector<agariCalculator::hai> result;
+        result.reserve(group_index.size());
+        for (size_t tile_idx:group_index){
+            const auto it=label_map.find(static_cast<int64_t>(hais[tile_idx].label));
+            if (it==label_map.end()||
+                is_sideways(tile_idx,s_thresh,rotated_90)){
+                return {};
+            }
+            result.push_back(it->second);
+        }
+        return result;
+    }
+
+    namespace {
+        struct WallLineSeed {
+            cv::Point2f origin;
+            cv::Point2f u;
+            cv::Point2f v;
+        };
+
+        struct ProjTile {
+            size_t idx = 0;
+            float t = 0.0f;
+            float perp = 0.0f;
+            float su = 1.0f;
+            float sv = 1.0f;
+        };
+
+        float extent_along(const cv::RotatedRect& box, const cv::Point2f& unit_dir) {
+            cv::Point2f pts[4];
+            box.points(pts);
+            float min_proj = pts[0].dot(unit_dir);
+            float max_proj = min_proj;
+            for (int i = 1; i < 4; ++i) {
+                const float proj = pts[i].dot(unit_dir);
+                min_proj = std::min(min_proj, proj);
+                max_proj = std::max(max_proj, proj);
+            }
+            return std::max(1.0f, max_proj - min_proj);
+        }
+
+        float tile_scale(const cv::RotatedRect& box) {
+            return std::sqrt(std::max(1.0f, box.size.width * box.size.height));
+        }
+
+        float median_value(std::vector<float> vals) {
+            if (vals.empty()) {
+                return 1.0f;
+            }
+            std::sort(vals.begin(), vals.end());
+            const size_t n = vals.size();
+            if (n % 2 == 1) {
+                return vals[n / 2];
+            }
+            return 0.5f * (vals[n / 2 - 1] + vals[n / 2]);
+        }
+
+        bool fit_pca_line(const std::vector<cv::Point2f>& pts,
+                          cv::Point2f& out_mean,
+                          cv::Point2f& out_u,
+                          const cv::Point2f& ref_u) {
+            if (pts.size() < 2) {
+                return false;
+            }
+            cv::Point2f mean(0.0f, 0.0f);
+            for (const auto& p : pts) {
+                mean += p;
+            }
+            mean *= (1.0f / static_cast<float>(pts.size()));
+
+            float cxx = 0.0f;
+            float cyy = 0.0f;
+            float cxy = 0.0f;
+            for (const auto& p : pts) {
+                const float dx = p.x - mean.x;
+                const float dy = p.y - mean.y;
+                cxx += dx * dx;
+                cyy += dy * dy;
+                cxy += dx * dy;
+            }
+            if (cxx + cyy < 1e-6f) {
+                return false;
+            }
+            const float theta = 0.5f * std::atan2(2.0f * cxy, cxx - cyy);
+            cv::Point2f dir(std::cos(theta), std::sin(theta));
+            if (dir.dot(ref_u) < 0.0f) {
+                dir = -dir;
+            }
+            out_mean = mean;
+            out_u = dir;
+            return true;
+        }
+
+        std::vector<std::vector<ProjTile>> collect_and_segment(
+            const std::vector<yolo::obb>& hais,
+            const std::vector<size_t>& active_indices,
+            const cv::Point2f& origin,
+            const cv::Point2f& u) {
+            const cv::Point2f v(-u.y, u.x);
+            std::vector<ProjTile> inliers;
+            inliers.reserve(active_indices.size());
+            for (size_t idx : active_indices) {
+                const cv::Point2f rel = hais[idx].box.center - origin;
+                const float perp = rel.dot(v);
+                const float sv = extent_along(hais[idx].box, v);
+                if (std::abs(perp) <= 0.50f * sv) {
+                    inliers.push_back(ProjTile{
+                        idx,
+                        rel.dot(u),
+                        perp,
+                        extent_along(hais[idx].box, u),
+                        sv,
+                    });
+                }
+            }
+            if (inliers.empty()) {
+                return {};
+            }
+            std::sort(inliers.begin(), inliers.end(),
+                      [](const ProjTile& lhs, const ProjTile& rhs) {
+                          return lhs.t < rhs.t;
+                      });
+
+            std::vector<std::vector<ProjTile>> segments;
+            segments.emplace_back();
+            segments.back().push_back(inliers.front());
+            for (size_t i = 1; i < inliers.size(); ++i) {
+                const ProjTile& prev = segments.back().back();
+                const ProjTile& curr = inliers[i];
+                const float avg_u = 0.5f * (prev.su + curr.su);
+                const float edge_gap = (curr.t - prev.t) - avg_u;
+                const float scale_ratio_v =
+                    std::max(prev.sv, curr.sv) / std::min(prev.sv, curr.sv);
+                const float scale_ratio_u =
+                    std::max(prev.su, curr.su) / std::min(prev.su, curr.su);
+                if (edge_gap > 3.8f * avg_u || scale_ratio_v > 1.65f ||
+                    scale_ratio_u > 1.75f) {
+                    segments.emplace_back();
+                }
+                segments.back().push_back(curr);
+            }
+            return segments;
+        }
+    }  // namespace
+
+    const std::vector<yolo::obb> ROIContext::dora_indicator_finder() {
+        if (hais.empty()) {
+            return {};
+        }
+
+        std::vector<bool> is_face(hais.size(), false);
+        std::vector<bool> is_back(hais.size(), false);
+        for (size_t i = 0; i < hais.size(); ++i) {
+            is_face[i] =
+                (label_map.find(static_cast<int64_t>(hais[i].label)) != label_map.end());
+            is_back[i] = !is_face[i];
+        }
+
+        std::vector<bool> excluded(hais.size(), false);
+        std::vector<bool> visited_root(hais.size(), false);
+        for (size_t i = 0; i < hais.size(); ++i) {
+            const size_t root = find(i, TFind::group);
+            if (visited_root[root]) {
+                continue;
+            }
+            visited_root[root] = true;
+            const auto group = get_slice_index(root, TFind::group);
+            const bool is_fuuro =
+                !convertTo_fuuro(root, false).empty() ||
+                !convertTo_fuuro(root, true).empty();
+            const bool is_large_hand =
+                group.size() >= 7 &&
+                (!convertTo_hand_hais(root, nullptr, false).empty() ||
+                 !convertTo_hand_hais(root, nullptr, true).empty() ||
+                 !convertTo_waiting_hand_hais(root, false).empty() ||
+                 !convertTo_waiting_hand_hais(root, true).empty());
+            if (is_fuuro || is_large_hand) {
+                for (size_t idx : group) {
+                    excluded[idx] = true;
+                }
+            }
+        }
+
+        std::vector<size_t> active_indices;
+        std::vector<size_t> active_backs;
+        size_t active_face_count = 0;
+        active_indices.reserve(hais.size());
+        for (size_t i = 0; i < hais.size(); ++i) {
+            if (excluded[i] || hais[i].box.size.width <= 0.0f ||
+                hais[i].box.size.height <= 0.0f) {
+                continue;
+            }
+            active_indices.push_back(i);
+            if (is_back[i]) {
+                active_backs.push_back(i);
+            } else {
+                ++active_face_count;
+            }
+        }
+        if (active_backs.size() < 2 || active_face_count == 0) {
+            return {};
+        }
+
+        bool has_best = false;
+        float best_score = 0.0f;
+        std::vector<size_t> best_run;
+
+        auto score_segment = [&](const std::vector<ProjTile>& seg,
+                                 const cv::Point2f& seg_origin,
+                                 const cv::Point2f& seg_u,
+                                 const cv::Point2f& seg_v) {
+            std::vector<cv::Point2f> back_pts;
+            std::vector<float> back_us;
+            int total_seg_backs = 0;
+            float sum_norm_perp = 0.0f;
+            for (const auto& pt : seg) {
+                sum_norm_perp +=
+                    std::abs((hais[pt.idx].box.center - seg_origin).dot(seg_v)) / pt.sv;
+                if (is_back[pt.idx]) {
+                    ++total_seg_backs;
+                    back_pts.push_back(hais[pt.idx].box.center);
+                    back_us.push_back(pt.su);
+                }
+            }
+            if (total_seg_backs < 2) {
+                return;
+            }
+            const float mean_norm_perp =
+                sum_norm_perp / static_cast<float>(seg.size());
+
+            cv::Point2f b_mean = seg_origin;
+            cv::Point2f b_u = seg_u;
+            fit_pca_line(back_pts, b_mean, b_u, seg_u);
+            const cv::Point2f b_v(-b_u.y, b_u.x);
+            float min_bt = back_pts.front().dot(b_u);
+            float max_bt = min_bt;
+            for (size_t k = 1; k < back_pts.size(); ++k) {
+                const float bt = back_pts[k].dot(b_u);
+                min_bt = std::min(min_bt, bt);
+                max_bt = std::max(max_bt, bt);
+            }
+            const float back_span = max_bt - min_bt;
+            float sum_back_u = 0.0f;
+            for (const auto& pt : seg) {
+                if (is_back[pt.idx]) {
+                    sum_back_u += extent_along(hais[pt.idx].box, b_u);
+                }
+            }
+            const float mean_back_u =
+                sum_back_u / static_cast<float>(total_seg_backs);
+            const float slope_tol =
+                (back_span >= 3.0f * mean_back_u) ? 0.03f : 0.08f;
+
+            size_t i = 0;
+            while (i < seg.size()) {
+                if (!is_face[seg[i].idx]) {
+                    ++i;
+                    continue;
+                }
+                size_t l = i;
+                size_t r = i;
+                while (r + 1 < seg.size() && is_face[seg[r + 1].idx]) {
+                    const float avg_u = 0.5f * (seg[r].su + seg[r + 1].su);
+                    const float edge_gap = (seg[r + 1].t - seg[r].t) - avg_u;
+                    const float perp_diff = std::abs(seg[r + 1].perp - seg[r].perp);
+                    if (edge_gap <= 0.65f * avg_u &&
+                        perp_diff <= 0.45f * std::min(seg[r].sv, seg[r + 1].sv)) {
+                        ++r;
+                    } else {
+                        break;
+                    }
+                }
+                i = r + 1;
+
+                const size_t run_len = r - l + 1;
+                if (run_len < 1 || run_len > 5) {
+                    continue;
+                }
+
+                size_t left_backs = 0;
+                if (l > 0 && is_back[seg[l - 1].idx]) {
+                    size_t k = l;
+                    while (k > 0 && is_back[seg[k - 1].idx]) {
+                        ++left_backs;
+                        --k;
+                    }
+                }
+                size_t right_backs = 0;
+                if (r + 1 < seg.size() && is_back[seg[r + 1].idx]) {
+                    size_t k = r + 1;
+                    while (k < seg.size() && is_back[seg[k].idx]) {
+                        ++right_backs;
+                        ++k;
+                    }
+                }
+
+                if (left_backs == 0 && l != 0) {
+                    continue;
+                }
+                if (right_backs == 0 && r + 1 != seg.size()) {
+                    continue;
+                }
+
+                const bool double_sided = (left_backs >= 1 && right_backs >= 1);
+                const bool left_clamped =
+                    (left_backs >= 2 && right_backs == 0 && r + 1 == seg.size());
+                const bool right_clamped =
+                    (right_backs >= 2 && left_backs == 0 && l == 0);
+                if (!double_sided && !left_clamped && !right_clamped) {
+                    continue;
+                }
+
+                // Slanted Ankan guard: reject [back, X, X, back] where X == X.
+                if (seg.size() == 4 && left_backs == 1 && right_backs == 1 &&
+                    run_len == 2) {
+                    const auto& h0 =
+                        label_map.at(static_cast<int64_t>(hais[seg[l].idx].label));
+                    const auto& h1 =
+                        label_map.at(static_cast<int64_t>(hais[seg[l + 1].idx].label));
+                    if (agariCalculator::hai_equal(h0, h1)) {
+                        continue;
+                    }
+                }
+
+                std::vector<size_t> flanking_back_positions;
+                flanking_back_positions.reserve(left_backs + right_backs);
+                for (size_t k = l - left_backs; k < l; ++k) {
+                    flanking_back_positions.push_back(k);
+                }
+                for (size_t k = r + 1; k <= r + right_backs; ++k) {
+                    flanking_back_positions.push_back(k);
+                }
+
+                bool geom_ok = true;
+                for (size_t k = l; k <= r; ++k) {
+                    const cv::Point2f& c = hais[seg[k].idx].box.center;
+                    const float perp_from_backs = std::abs((c - b_mean).dot(b_v));
+                    float min_back_dist = std::hypot(
+                        c.x - hais[seg[flanking_back_positions.front()].idx].box.center.x,
+                        c.y - hais[seg[flanking_back_positions.front()].idx].box.center.y);
+                    for (size_t m = 1; m < flanking_back_positions.size(); ++m) {
+                        const cv::Point2f& bc =
+                            hais[seg[flanking_back_positions[m]].idx].box.center;
+                        min_back_dist =
+                            std::min(min_back_dist, std::hypot(c.x - bc.x, c.y - bc.y));
+                    }
+                    const float bv_extent = extent_along(hais[seg[k].idx].box, b_v);
+                    if (perp_from_backs > 0.55f * bv_extent + slope_tol * min_back_dist) {
+                        geom_ok = false;
+                        break;
+                    }
+                }
+                if (!geom_ok) {
+                    continue;
+                }
+
+                std::vector<float> flanking_aspects;
+                flanking_aspects.reserve(flanking_back_positions.size());
+                for (size_t pos : flanking_back_positions) {
+                    flanking_aspects.push_back(seg[pos].su / seg[pos].sv);
+                }
+                const float ref_aspect = median_value(flanking_aspects);
+
+                float sum_conf = 0.0f;
+                for (size_t k = l; k <= r; ++k) {
+                    const float aspect_k = seg[k].su / seg[k].sv;
+                    if (std::max(aspect_k / ref_aspect, ref_aspect / aspect_k) > 1.65f) {
+                        geom_ok = false;
+                        break;
+                    }
+                    float ref_sv = 1.0f;
+                    if (double_sided) {
+                        const ProjTile& lb = seg[l - 1];
+                        const ProjTile& rb = seg[r + 1];
+                        const float denom = rb.t - lb.t;
+                        float alpha = 0.5f;
+                        if (denom > 1e-3f) {
+                            alpha = std::clamp((seg[k].t - lb.t) / denom, 0.0f, 1.0f);
+                        }
+                        ref_sv = (1.0f - alpha) * lb.sv + alpha * rb.sv;
+                    } else if (left_backs > 0) {
+                        ref_sv = seg[l - 1].sv;
+                    } else {
+                        ref_sv = seg[r + 1].sv;
+                    }
+                    if (std::max(seg[k].sv / ref_sv, ref_sv / seg[k].sv) > 1.65f) {
+                        geom_ok = false;
+                        break;
+                    }
+                    sum_conf += hais[seg[k].idx].conf;
+                }
+                if (!geom_ok) {
+                    continue;
+                }
+
+                float left_gap_norm = 0.0f;
+                if (left_backs > 0) {
+                    const float avg_u = 0.5f * (seg[l - 1].su + seg[l].su);
+                    left_gap_norm = ((seg[l].t - seg[l - 1].t) - avg_u) / avg_u;
+                }
+                float right_gap_norm = 0.0f;
+                if (right_backs > 0) {
+                    const float avg_u = 0.5f * (seg[r].su + seg[r + 1].su);
+                    right_gap_norm = ((seg[r + 1].t - seg[r].t) - avg_u) / avg_u;
+                }
+                const float mean_conf = sum_conf / static_cast<float>(run_len);
+
+                const float score =
+                    (double_sided ? 100.0f : 0.0f) +
+                    12.0f * static_cast<float>(std::min(total_seg_backs, 12)) -
+                    6.0f * (left_backs > 0 ? std::max(0.0f, left_gap_norm) : 0.0f) -
+                    6.0f * (right_backs > 0 ? std::max(0.0f, right_gap_norm) : 0.0f) -
+                    20.0f * mean_norm_perp + 4.0f * mean_conf +
+                    1.0f * static_cast<float>(run_len);
+
+                if (!has_best || score > best_score) {
+                    has_best = true;
+                    best_score = score;
+                    best_run.clear();
+                    best_run.reserve(run_len);
+                    for (size_t k = l; k <= r; ++k) {
+                        best_run.push_back(seg[k].idx);
+                    }
+                }
+            }
+        };
+
+        auto evaluate_line_hypothesis = [&](const cv::Point2f& origin,
+                                            const cv::Point2f& u) {
+            const auto initial_segments =
+                collect_and_segment(hais, active_indices, origin, u);
+            for (const auto& seg : initial_segments) {
+                int backs = 0;
+                int faces = 0;
+                std::vector<cv::Point2f> pts;
+                pts.reserve(seg.size());
+                for (const auto& pt : seg) {
+                    if (is_back[pt.idx]) {
+                        ++backs;
+                    } else {
+                        ++faces;
+                    }
+                    pts.push_back(hais[pt.idx].box.center);
+                }
+                if (backs < 2 || faces < 1) {
+                    continue;
+                }
+
+                cv::Point2f pca_mean = origin;
+                cv::Point2f pca_u = u;
+                fit_pca_line(pts, pca_mean, pca_u, u);
+                const cv::Point2f pca_v(-pca_u.y, pca_u.x);
+                const auto refined_segments =
+                    collect_and_segment(hais, active_indices, pca_mean, pca_u);
+                for (const auto& rseg : refined_segments) {
+                    int r_backs = 0;
+                    int r_faces = 0;
+                    for (const auto& pt : rseg) {
+                        if (is_back[pt.idx]) {
+                            ++r_backs;
+                        } else {
+                            ++r_faces;
+                        }
+                    }
+                    if (r_backs >= 2 && r_faces >= 1) {
+                        score_segment(rseg, pca_mean, pca_u, pca_v);
+                    }
+                }
+            }
+        };
+
+        std::vector<WallLineSeed> accepted_seeds;
+        for (size_t ia = 0; ia < active_backs.size(); ++ia) {
+            const size_t a = active_backs[ia];
+            const float sa = tile_scale(hais[a].box);
+            for (size_t ib = ia + 1; ib < active_backs.size(); ++ib) {
+                const size_t b = active_backs[ib];
+                const float sb = tile_scale(hais[b].box);
+                const cv::Point2f d_vec = hais[b].box.center - hais[a].box.center;
+                const float dist = std::hypot(d_vec.x, d_vec.y);
+                if (dist < 0.45f * std::min(sa, sb) ||
+                    dist > 18.0f * std::max(sa, sb) ||
+                    std::max(sa, sb) / std::min(sa, sb) > 3.0f) {
+                    continue;
+                }
+                cv::Point2f u = d_vec * (1.0f / dist);
+                if (u.x < 0.0f || (u.x == 0.0f && u.y < 0.0f)) {
+                    u = -u;
+                }
+                const cv::Point2f v(-u.y, u.x);
+
+                bool duplicate = false;
+                for (const auto& prev : accepted_seeds) {
+                    if (std::abs(u.dot(prev.u)) > 0.996f &&
+                        std::abs((hais[a].box.center - prev.origin).dot(prev.v)) <
+                            0.30f * std::min(sa, sb)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) {
+                    continue;
+                }
+                accepted_seeds.push_back(WallLineSeed{hais[a].box.center, u, v});
+                evaluate_line_hypothesis(hais[a].box.center, u);
+            }
+        }
+
+        if (!has_best) {
+            return {};
+        }
+        std::vector<yolo::obb> result;
+        result.reserve(best_run.size());
+        for (size_t idx : best_run) {
+            result.push_back(hais[idx]);
         }
         return result;
     }
