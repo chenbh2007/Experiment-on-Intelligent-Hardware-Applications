@@ -47,6 +47,10 @@
 namespace{
 constexpr const char* I2C_BUS="/dev/i2c-7";
 constexpr const uint8_t PCF_chip=0x20;
+constexpr uint8_t kJoyLeft=0x01;
+constexpr uint8_t kJoyUp=0x02;
+constexpr uint8_t kJoyDown=0x04;
+constexpr uint8_t kJoyRight=0x08;
 constexpr const char* default_camera="/dev/video0";
 
 volatile sig_atomic_t is_running=1;
@@ -557,25 +561,25 @@ int main(int argc,char **argv){
                     if (ui_page==0){
                         const int max_cand=cached.valid
                             ?static_cast<int>(std::min<size_t>(3,cached.stats.size())):0;
-                        if (ev==0x01&&selected_cand>0){
+                        if (ev==kJoyUp&&selected_cand>0){
                             --selected_cand;
                         }
-                        else if (ev==0x08&&selected_cand+1<max_cand){
+                        else if (ev==kJoyDown&&selected_cand+1<max_cand){
                             ++selected_cand;
                         }
-                        else if (ev==0x02||ev==0x04){
+                        else if (ev==kJoyLeft||ev==kJoyRight){
                             ui_page=1;
                         }
                     }
                     else{
                         bool edited=false;
-                        if (ev==0x01&&cfg_cursor>0){
+                        if (ev==kJoyUp&&cfg_cursor>0){
                             --cfg_cursor;
                         }
-                        else if (ev==0x08&&cfg_cursor<4){
+                        else if (ev==kJoyDown&&cfg_cursor<4){
                             ++cfg_cursor;
                         }
-                        else if (ev==0x02){
+                        else if (ev==kJoyRight){
                             switch (cfg_cursor){
                                 case 0:r_st.round_wind=cycle_wind(r_st.round_wind,1);edited=true;break;
                                 case 1:p_st.seat_wind=cycle_wind(p_st.seat_wind,1);edited=true;break;
@@ -584,7 +588,7 @@ int main(int argc,char **argv){
                                 case 4:ui_page=0;break;
                             }
                         }
-                        else if (ev==0x04){
+                        else if (ev==kJoyLeft){
                             switch (cfg_cursor){
                                 case 0:r_st.round_wind=cycle_wind(r_st.round_wind,-1);edited=true;break;
                                 case 1:p_st.seat_wind=cycle_wind(p_st.seat_wind,-1);edited=true;break;
