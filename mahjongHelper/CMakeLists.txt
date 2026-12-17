@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(mahjongHelper LANGUAGES CXX)
+project(mahjongHelper LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,8 +20,8 @@ option(ON_BOARD               "Enable on-board OLED (SSD1306) and I2C joystick s
 option(XWINDOW_FORWARD        "Enable OpenCV HighGUI visualization window in mahjongCalculator" OFF)
 option(Release                "Disable debug result.mp4 video recording in mahjongCalculator" OFF)
 
-set(INFER_BACKEND "ASCEND" CACHE STRING "Inference backend implementation (ASCEND, ONNX)")
-set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX)
+set(INFER_BACKEND "ASCEND" CACHE STRING "Inference backend implementation (ASCEND, ONNX, VLLM)")
+set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX VLLM)
 
 if(BUILD_CLIENT)
     set(BUILD_PREPROCESS ON CACHE BOOL "Required by mahjongCalculator" FORCE)
@@ -198,9 +198,50 @@ if(BUILD_CLIENT)
             OnnxRuntime::onnxruntime
             Threads::Threads
         )
+    elseif(_infer_backend_upper STREQUAL "VLLM")
+        find_package(yaml-cpp CONFIG REQUIRED)
+        if(NOT TARGET cjson)
+            add_library(cjson STATIC
+                "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cjson/cJSON.c"
+            )
+            target_include_directories(cjson PUBLIC
+                "${CMAKE_CURRENT_SOURCE_DIR}/third-party/cjson"
+            )
+            if(UNIX)
+                target_link_libraries(cjson PRIVATE m)
+            endif()
+        endif()
+
+        add_library(infer_backend STATIC
+            backend/InferBackend.hpp
+            backend/VllmBackend.cpp
+        )
+        target_include_directories(infer_backend
+            PUBLIC  "${CMAKE_CURRENT_SOURCE_DIR}"
+            PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/backend"
+        )
+        target_link_libraries(infer_backend PRIVATE
+            yolo_preprocess
+            cjson
+            Threads::Threads
+        )
+        if(TARGET yaml-cpp::yaml-cpp)
+            target_link_libraries(infer_backend PRIVATE yaml-cpp::yaml-cpp)
+        elseif(TARGET yaml-cpp)
+            target_link_libraries(infer_backend PRIVATE yaml-cpp)
+        else()
+            target_include_directories(infer_backend PRIVATE ${YAML_CPP_INCLUDE_DIR})
+            target_link_libraries(infer_backend PRIVATE ${YAML_CPP_LIBRARIES})
+        endif()
+        if(TARGET opencv_core AND TARGET opencv_imgcodecs)
+            target_link_libraries(infer_backend PRIVATE opencv_core opencv_imgcodecs)
+        else()
+            target_include_directories(infer_backend PRIVATE ${OpenCV_INCLUDE_DIRS})
+            target_link_libraries(infer_backend PRIVATE ${OpenCV_LIBS})
+        endif()
     else()
         message(FATAL_ERROR
-            "Unsupported INFER_BACKEND='${INFER_BACKEND}'. Supported values: ASCEND, ONNX"
+            "Unsupported INFER_BACKEND='${INFER_BACKEND}'. Supported values: ASCEND, ONNX, VLLM"
         )
     endif()
 
