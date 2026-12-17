@@ -4,11 +4,14 @@
 #include <cmath>
 #include <iterator>
 #include <map>
+#include <utility>
 
 namespace mahjongROI{
     std::map<int64_t,agariCalculator::hai> label_map;
+    std::map<int64_t,int> tile_label_map;
     void init_label_map(const std::map<int64_t,std::string>& data_map){
         label_map.clear();
+        tile_label_map.clear();
         for (const auto& [i,s]:data_map){
             if (s=="back"||s.size()!=2) continue;
             uint8_t cls=0;
@@ -19,10 +22,24 @@ namespace mahjongROI{
                case 'z':cls=3;break;
                default: continue;
             }
-            uint8_t num=static_cast<uint8_t>(s[0]-'0');
-            if (num==0) num=5;
-            num--;
+            if (s[0]=='0'){
+                if (cls>=3) continue;
+                label_map.emplace(i,agariCalculator::hai{.num=4,.haiClass=cls});
+                constexpr std::array<int,3> red_tiles={
+                    mahjong::Tile::RedManzu5,
+                    mahjong::Tile::RedPinzu5,
+                    mahjong::Tile::RedSouzu5
+                };
+                tile_label_map.emplace(i,red_tiles[cls]);
+                continue;
+            }
+            if (s[0]<'1'||s[0]>'9'||(cls==3&&s[0]>'7')){
+                continue;
+            }
+            uint8_t num=static_cast<uint8_t>(s[0]-'1');
             label_map.emplace(i,agariCalculator::hai{.num=num,.haiClass=cls});
+            tile_label_map.emplace(
+                i,static_cast<int>(cls)*9+static_cast<int>(num));
         }
     }
     size_t ROIContext::find(size_t target,TFind type){
@@ -164,35 +181,78 @@ namespace mahjongROI{
             size_t total_tiles=0;
         };
 
+        std::optional<int> lookup_mahjong_tile(int64_t label){
+            if (const auto it=tile_label_map.find(label);
+                it!=tile_label_map.end()){
+                return it->second;
+            }
+            if (const auto it=label_map.find(label);it!=label_map.end()){
+                return static_cast<int>(it->second.haiClass)*9+
+                       static_cast<int>(it->second.num);
+            }
+            return std::nullopt;
+        }
+
+        int seat_from_pos(size_t rel_pos, size_t unit_count){
+            if (rel_pos==0){
+                return mahjong::SeatType::Kamicha;
+            }
+            if (rel_pos+1==unit_count){
+                return mahjong::SeatType::Shimocha;
+            }
+            return mahjong::SeatType::Toimen;
+        }
+
+        void sort_meld_tiles(std::vector<int>& tiles){
+            std::sort(tiles.begin(),tiles.end(),[](int a,int b){
+                const int na=mahjong::Tile::to_normal(a);
+                const int nb=mahjong::Tile::to_normal(b);
+                return na!=nb ? na<nb : a<b;
+            });
+        }
+
         bool try_parse_single_meld(const std::vector<MeldUnit>& units,
                                    size_t start,
                                    size_t end,
                                    const std::vector<yolo::obb>& hais,
-                                   agariCalculator::fuuro& out_fuuro){
+                                   mahjong::Meld& out_meld){
             size_t total_tiles=0;
             size_t horiz_units=0;
             size_t stacked_units=0;
             size_t back_count=0;
-            std::vector<agariCalculator::hai> face_up;
+            int sideways_tile=mahjong::Tile::Null;
+            size_t sideways_rel_pos=0;
+            std::vector<int> face_up;
             face_up.reserve(4);
 
+            const size_t unit_count=end-start;
             for (size_t i=start;i<end;++i){
                 const auto& u=units[i];
                 total_tiles+=u.tiles.size();
                 if (u.is_sideways){
                     ++horiz_units;
+                    if (horiz_units==1){
+                        sideways_rel_pos=i-start;
+                        if (!u.tiles.empty()){
+                            if (const auto st=lookup_mahjong_tile(
+                                    static_cast<int64_t>(hais[u.tiles.front()].label));
+                                st.has_value()){
+                                sideways_tile=*st;
+                            }
+                        }
+                    }
                 }
                 if (u.tiles.size()==2){
                     ++stacked_units;
                 }
                 for (size_t tile_idx:u.tiles){
-                    const auto it=mahjongROI::label_map.find(
+                    const auto t=lookup_mahjong_tile(
                         static_cast<int64_t>(hais[tile_idx].label));
-                    if (it==mahjongROI::label_map.end()){
+                    if (!t.has_value()){
                         ++back_count;
                     }
                     else{
-                        face_up.push_back(it->second);
+                        face_up.push_back(*t);
                     }
                 }
             }
@@ -202,21 +262,32 @@ namespace mahjongROI{
                     face_up.size()!=3){
                     return false;
                 }
-                if (agariCalculator::hai_equal(face_up[0],face_up[1])&&
-                    agariCalculator::hai_equal(face_up[1],face_up[2])){
-                    out_fuuro={face_up[0],agariCalculator::fuuro_sig::pon};
+                const int n0=mahjong::Tile::to_normal(face_up[0]);
+                const int n1=mahjong::Tile::to_normal(face_up[1]);
+                const int n2=mahjong::Tile::to_normal(face_up[2]);
+                if (n0==n1&&n1==n2){
+                    sort_meld_tiles(face_up);
+                    out_meld=mahjong::Meld{
+                        mahjong::MeldType::Pon,
+                        std::move(face_up),
+                        sideways_tile,
+                        seat_from_pos(sideways_rel_pos,unit_count)
+                    };
                     return true;
                 }
-                if (face_up[0].haiClass<3&&
-                    face_up[0].haiClass==face_up[1].haiClass&&
-                    face_up[1].haiClass==face_up[2].haiClass){
-                    std::array<uint8_t,3> nums={
-                        face_up[0].num,face_up[1].num,face_up[2].num};
-                    std::sort(nums.begin(),nums.end());
-                    if (nums[0]+1==nums[1]&&nums[1]+1==nums[2]){
-                        out_fuuro={
-                            agariCalculator::hai{nums[0],face_up[0].haiClass},
-                            agariCalculator::fuuro_sig::chi};
+                if (n0<27&&n1<27&&n2<27&&
+                    (n0/9)==(n1/9)&&(n1/9)==(n2/9)){
+                    sort_meld_tiles(face_up);
+                    const int s0=mahjong::Tile::to_normal(face_up[0]);
+                    const int s1=mahjong::Tile::to_normal(face_up[1]);
+                    const int s2=mahjong::Tile::to_normal(face_up[2]);
+                    if (s0+1==s1&&s1+1==s2){
+                        out_meld=mahjong::Meld{
+                            mahjong::MeldType::Chi,
+                            std::move(face_up),
+                            sideways_tile,
+                            mahjong::SeatType::Kamicha
+                        };
                         return true;
                     }
                 }
@@ -224,22 +295,43 @@ namespace mahjongROI{
             }
 
             if (total_tiles==4){
-                if ((stacked_units==1&&horiz_units==1&&back_count==0&&
-                     face_up.size()==4)||
-                    (stacked_units==0&&horiz_units==1&&back_count==0&&
-                     face_up.size()==4)){
-                    if (agariCalculator::hai_equal(face_up[0],face_up[1])&&
-                        agariCalculator::hai_equal(face_up[1],face_up[2])&&
-                        agariCalculator::hai_equal(face_up[2],face_up[3])){
-                        out_fuuro={face_up[0],agariCalculator::fuuro_sig::kang};
+                if ((stacked_units==1||stacked_units==0)&&
+                    horiz_units==1&&back_count==0&&face_up.size()==4){
+                    const int n0=mahjong::Tile::to_normal(face_up[0]);
+                    if (mahjong::Tile::to_normal(face_up[1])==n0&&
+                        mahjong::Tile::to_normal(face_up[2])==n0&&
+                        mahjong::Tile::to_normal(face_up[3])==n0){
+                        sort_meld_tiles(face_up);
+                        const int meld_type=(stacked_units==1)
+                            ? mahjong::MeldType::Kakan
+                            : mahjong::MeldType::Daiminkan;
+                        out_meld=mahjong::Meld{
+                            meld_type,
+                            std::move(face_up),
+                            sideways_tile,
+                            seat_from_pos(sideways_rel_pos,unit_count)
+                        };
                         return true;
                     }
                     return false;
                 }
                 if (horiz_units==0&&stacked_units==0&&back_count==2&&
                     face_up.size()==2&&
-                    agariCalculator::hai_equal(face_up[0],face_up[1])){
-                    out_fuuro={face_up[0],agariCalculator::fuuro_sig::ankang};
+                    mahjong::Tile::to_normal(face_up[0])==
+                        mahjong::Tile::to_normal(face_up[1])){
+                    const int normal=mahjong::Tile::to_normal(face_up[0]);
+                    if (mahjong::Tile::is_red(face_up[0])&&
+                        mahjong::Tile::is_red(face_up[1])){
+                        face_up[1]=normal;
+                    }
+                    std::vector<int> tiles={normal,normal,face_up[0],face_up[1]};
+                    sort_meld_tiles(tiles);
+                    out_meld=mahjong::Meld{
+                        mahjong::MeldType::Ankan,
+                        std::move(tiles),
+                        mahjong::Tile::Null,
+                        mahjong::SeatType::Self
+                    };
                     return true;
                 }
                 return false;
@@ -251,7 +343,7 @@ namespace mahjongROI{
                            size_t pos,
                            const std::vector<yolo::obb>& hais,
                            std::vector<bool>& failed,
-                           std::vector<agariCalculator::fuuro>& row_result){
+                           std::vector<mahjong::Meld>& row_result){
             if (pos==units.size()){
                 return true;
             }
@@ -267,9 +359,9 @@ namespace mahjongROI{
                 if (tile_cnt>4){
                     break;
                 }
-                agariCalculator::fuuro parsed{};
+                mahjong::Meld parsed{};
                 if (try_parse_single_meld(units,pos,next,hais,parsed)){
-                    row_result.push_back(parsed);
+                    row_result.push_back(std::move(parsed));
                     if (partition_row(units,next,hais,failed,row_result)){
                         return true;
                     }
@@ -281,15 +373,17 @@ namespace mahjongROI{
         }
     }  // namespace
 
-    std::vector<agariCalculator::fuuro> ROIContext::convertTo_fuuro(
+    bool ROIContext::convertTo_fuuro(
         size_t index,
+        std::vector<mahjong::Meld>& out_melds,
         bool rotated_90){
+        out_melds.clear();
         if (index>=hais.size()){
-            return {};
+            return false;
         }
         auto group_index=get_slice_index(index,TFind::group);
         if (group_index.size()<3){
-            return {};
+            return false;
         }
 
         const TFind line_axis=rotated_90?TFind::column:TFind::row;
@@ -330,18 +424,21 @@ namespace mahjongROI{
             }
             for (const auto& [stack_id,stiles]:sideways_by_stack){
                 if (stiles.size()>2){
-                    return {};
+                    return false;
                 }
                 MeldUnit u;
                 u.tiles=stiles;
                 u.is_sideways=true;
                 u.stack_id=stack_id;
                 if (stiles.size()==2){
-                    const auto it0=label_map.find(static_cast<int64_t>(hais[stiles[0]].label));
-                    const auto it1=label_map.find(static_cast<int64_t>(hais[stiles[1]].label));
-                    if (it0==label_map.end()||it1==label_map.end()||
-                        !agariCalculator::hai_equal(it0->second,it1->second)){
-                        return {};
+                    const auto t0=lookup_mahjong_tile(
+                        static_cast<int64_t>(hais[stiles[0]].label));
+                    const auto t1=lookup_mahjong_tile(
+                        static_cast<int64_t>(hais[stiles[1]].label));
+                    if (!t0.has_value()||!t1.has_value()||
+                        mahjong::Tile::to_normal(*t0)!=
+                            mahjong::Tile::to_normal(*t1)){
+                        return false;
                     }
                     u.primary_coord=(primary_coord(stiles[0])+
                                      primary_coord(stiles[1]))*0.5f;
@@ -362,28 +459,30 @@ namespace mahjongROI{
         }
 
         if (base_lines.empty()){
-            return {};
+            return false;
         }
 
         for (const auto& orphan:orphan_lines){
             if (orphan.units.size()!=1||orphan.units[0].tiles.size()!=1||
                 !orphan.units[0].is_sideways){
-                return {};
+                return false;
             }
             const size_t orphan_tile=orphan.units[0].tiles[0];
-            const auto orphan_it=label_map.find(static_cast<int64_t>(hais[orphan_tile].label));
-            if (orphan_it==label_map.end()){
-                return {};
+            const auto orphan_t=lookup_mahjong_tile(
+                static_cast<int64_t>(hais[orphan_tile].label));
+            if (!orphan_t.has_value()){
+                return false;
             }
             bool merged=false;
             for (auto& base:base_lines){
                 for (auto& u:base.units){
                     if (u.is_sideways&&u.tiles.size()==1&&
                         u.stack_id==orphan.units[0].stack_id){
-                        const auto base_it=
-                            label_map.find(static_cast<int64_t>(hais[u.tiles[0]].label));
-                        if (base_it!=label_map.end()&&
-                            agariCalculator::hai_equal(base_it->second,orphan_it->second)){
+                        const auto base_t=lookup_mahjong_tile(
+                            static_cast<int64_t>(hais[u.tiles[0]].label));
+                        if (base_t.has_value()&&
+                            mahjong::Tile::to_normal(*base_t)==
+                                mahjong::Tile::to_normal(*orphan_t)){
                             u.tiles.push_back(orphan_tile);
                             u.primary_coord=(u.primary_coord+orphan.units[0].primary_coord)*0.5f;
                             base.total_tiles+=1;
@@ -397,7 +496,7 @@ namespace mahjongROI{
                 }
             }
             if (!merged){
-                return {};
+                return false;
             }
         }
 
@@ -406,18 +505,62 @@ namespace mahjongROI{
                       return a.avg_secondary<b.avg_secondary;
                   });
 
-        std::vector<agariCalculator::fuuro> result;
+        std::vector<mahjong::Meld> result;
         for (auto& line:base_lines){
             std::sort(line.units.begin(),line.units.end(),
                       [](const MeldUnit& a,const MeldUnit& b){
                           return a.primary_coord<b.primary_coord;
                       });
             std::vector<bool> failed(line.units.size()+1,false);
-            std::vector<agariCalculator::fuuro> line_result;
+            std::vector<mahjong::Meld> line_result;
             if (!partition_row(line.units,0,hais,failed,line_result)){
+                return false;
+            }
+            result.insert(result.end(),
+                          std::make_move_iterator(line_result.begin()),
+                          std::make_move_iterator(line_result.end()));
+        }
+        out_melds=std::move(result);
+        return !out_melds.empty();
+    }
+
+    std::vector<agariCalculator::fuuro> ROIContext::convertTo_fuuro(
+        size_t index,
+        bool rotated_90){
+        std::vector<mahjong::Meld> melds;
+        if (!convertTo_fuuro(index,melds,rotated_90)){
+            return {};
+        }
+        std::vector<agariCalculator::fuuro> result;
+        result.reserve(melds.size());
+        for (const auto& m:melds){
+            if (m.tiles.empty()){
                 return {};
             }
-            result.insert(result.end(),line_result.begin(),line_result.end());
+            const int base=mahjong::Tile::to_normal(m.tiles.front());
+            const agariCalculator::hai start_hai{
+                static_cast<uint8_t>(base%9),
+                static_cast<uint8_t>(base/9)
+            };
+            agariCalculator::fuuro_sig sig=agariCalculator::fuuro_sig::chi;
+            switch (m.type){
+                case mahjong::MeldType::Chi:
+                    sig=agariCalculator::fuuro_sig::chi;
+                    break;
+                case mahjong::MeldType::Pon:
+                    sig=agariCalculator::fuuro_sig::pon;
+                    break;
+                case mahjong::MeldType::Daiminkan:
+                case mahjong::MeldType::Kakan:
+                    sig=agariCalculator::fuuro_sig::kang;
+                    break;
+                case mahjong::MeldType::Ankan:
+                    sig=agariCalculator::fuuro_sig::ankang;
+                    break;
+                default:
+                    return {};
+            }
+            result.push_back(agariCalculator::fuuro{start_hai,sig});
         }
         return result;
     }

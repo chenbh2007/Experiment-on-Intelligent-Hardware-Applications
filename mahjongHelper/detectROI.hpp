@@ -3,6 +3,7 @@
 
 #include "YOLO/decode.hpp"
 #include "calculator/calculator.hpp"
+#include "mahjong/types/meld.hpp"
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace mahjongROI{
         count
     };
     extern std::map<int64_t,agariCalculator::hai> label_map;
+    extern std::map<int64_t,int> tile_label_map;
     void init_label_map(const std::map<int64_t,std::string>& data_map);
     constexpr size_t kNumFindTypes=static_cast<size_t>(TFind::count);
     class ROIContext{
@@ -38,6 +40,10 @@ namespace mahjongROI{
         size_t size() const;
         std::vector<agariCalculator::fuuro> convertTo_fuuro(
             size_t index,
+            bool rotated_90 = false);
+        bool convertTo_fuuro(
+            size_t index,
+            std::vector<mahjong::Meld>& out_melds,
             bool rotated_90 = false);
         std::vector<agariCalculator::hai> convertTo_hand_hais(
             size_t index,
