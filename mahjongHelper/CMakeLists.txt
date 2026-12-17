@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Top-level build switches: default to board client + LibTorch-free YOLO libraries.
-option(BUILD_CLIENT     "Build mahjong client (mahjongCalculater)" ON)
+option(BUILD_CLIENT     "Build mahjong client (mahjongCalculator)" ON)
 option(BUILD_PREPROCESS "Build YOLO preprocessing & label map library (yolo_preprocess)" ON)
 option(BUILD_DECODE     "Build YOLO OBB decode/NMS library (yolo_decode)" ON)
 option(BUILD_ENHANCE          "Build YOLO dataset augmentation tool (enhanceData)" OFF)
@@ -16,18 +16,18 @@ option(BUILD_CALCULATOR       "Build Riichi Mahjong scoring library (mahjong_cal
 option(BUILD_CALCULATOR_TESTS "Build calculator unit tests (test_calculator)" OFF)
 option(BUILD_ROI              "Build ROI grouping library (detect_roi)" ON)
 option(BUILD_ROI_TESTS        "Build detectROI unit tests (test_detect_roi)" OFF)
-option(ON_BOARD               "Enable on-board OLED (SSD1306) and I2C joystick support in mahjongCalculater" OFF)
-option(XWINDOW_FORWARD        "Enable OpenCV HighGUI visualization window in mahjongCalculater" OFF)
-option(Release                "Disable debug result.mp4 video recording in mahjongCalculater" OFF)
+option(ON_BOARD               "Enable on-board OLED (SSD1306) and I2C joystick support in mahjongCalculator" OFF)
+option(XWINDOW_FORWARD        "Enable OpenCV HighGUI visualization window in mahjongCalculator" OFF)
+option(Release                "Disable debug result.mp4 video recording in mahjongCalculator" OFF)
 
 set(INFER_BACKEND "ASCEND" CACHE STRING "Inference backend implementation (ASCEND, ONNX)")
 set_property(CACHE INFER_BACKEND PROPERTY STRINGS ASCEND ONNX)
 
 if(BUILD_CLIENT)
-    set(BUILD_PREPROCESS ON CACHE BOOL "Required by mahjongCalculater" FORCE)
-    set(BUILD_DECODE     ON CACHE BOOL "Required by mahjongCalculater" FORCE)
-    set(BUILD_CALCULATOR ON CACHE BOOL "Required by mahjongCalculater" FORCE)
-    set(BUILD_ROI        ON CACHE BOOL "Required by mahjongCalculater" FORCE)
+    set(BUILD_PREPROCESS ON CACHE BOOL "Required by mahjongCalculator" FORCE)
+    set(BUILD_DECODE     ON CACHE BOOL "Required by mahjongCalculator" FORCE)
+    set(BUILD_CALCULATOR ON CACHE BOOL "Required by mahjongCalculator" FORCE)
+    set(BUILD_ROI        ON CACHE BOOL "Required by mahjongCalculator" FORCE)
 endif()
 if(BUILD_ROI_TESTS)
     set(BUILD_ROI        ON CACHE BOOL "Required by test_detect_roi" FORCE)
@@ -208,7 +208,7 @@ if(BUILD_CLIENT)
     add_subdirectory(third-party/mahjong-cpp)
 
     # ---------- Client executables ----------
-    add_executable(mahjongCalculater
+    add_executable(mahjongCalculator
         mahjongCalculator.cpp
     )
     add_executable(agariCalculator
@@ -219,7 +219,7 @@ if(BUILD_CLIENT)
         add_subdirectory(OLEDDriver)
     endif()
 
-    foreach(_app_target IN ITEMS mahjongCalculater agariCalculator)
+    foreach(_app_target IN ITEMS mahjongCalculator agariCalculator)
         target_link_libraries(${_app_target} PRIVATE
             infer_backend
             yolo_preprocess
@@ -240,14 +240,14 @@ if(BUILD_CLIENT)
         endif()
     endforeach()
 
-    target_link_libraries(mahjongCalculater PRIVATE mahjong-cpp)
-    add_custom_command(TARGET mahjongCalculater POST_BUILD
+    target_link_libraries(mahjongCalculator PRIVATE mahjong-cpp)
+    add_custom_command(TARGET mahjongCalculator POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/suits_table.bin"
             "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/honors_table.bin"
             "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/suits_patterns.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/third-party/mahjong-cpp/data/config/honors_patterns.json"
-            "$<TARGET_FILE_DIR:mahjongCalculater>"
+            "$<TARGET_FILE_DIR:mahjongCalculator>"
         COMMENT "Copying mahjong-cpp runtime lookup tables"
     )
 
@@ -260,7 +260,7 @@ if(BUILD_CLIENT)
         yolo_decode
     )
 
-    foreach(_client_target IN ITEMS mahjongCalculater agariCalculator prelabel_video)
+    foreach(_client_target IN ITEMS mahjongCalculator agariCalculator prelabel_video)
         target_include_directories(${_client_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
         if(TARGET opencv_core AND TARGET opencv_imgproc AND TARGET opencv_videoio AND TARGET opencv_highgui)
             target_link_libraries(${_client_target} PRIVATE
