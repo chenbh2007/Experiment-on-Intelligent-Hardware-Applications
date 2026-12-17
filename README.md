@@ -1,141 +1,125 @@
-# 人工智能实验
+# 人工智能硬件应用实验 & 综合项目：mahjongHelper
 
-人工智能课程平时实验与课程项目代码库。硬件部分主要面向华为 Atlas 200I DK A2 开发板和 Pioneer600 扩展板，算法与训练代码大多用 C/C++、CUDA 和 LibTorch 从底层实现。课程任务要求见 [ailab.pdf](ailab.pdf)。
+本仓库包含人工智能硬件应用课程的综合大项目 **`mahjongHelper`**（面向华为 Atlas 200I DK A2 开发板与 Pioneer600 扩展板的立直麻将实时视觉识别与辅助决策系统），以及课程平时实验（[Lab1](Lab1/README.md)–[Lab8](Lab8/README.md)）。课程任务要求见 [ailab.pdf](ailab.pdf)。
 
-## 目录总览
+---
 
-| 目录 | 内容 | 主要依赖 / 硬件 |
-| --- | --- | --- |
-| [Lab1/](Lab1/) | 猜拳对战客户端、对局数据整理、马尔可夫预测、手写 C 版 SMO SVM 与融合策略 | GCC、cJSON；在线对战需连接课程服务器 |
-| [Lab2/](Lab2/) | BMP280 I²C 温压采集，CPU / CUDA 核 K-means（多项式核、RBF 核、扩散核）与 PPM 绘图 | GCC；传感器需 Linux I²C 与 BMP280，GPU 版需 CUDA + cuBLAS |
-| [Lab3/](Lab3/) | 颜色空间转换、透视变换、轮廓提取、霍夫圆检测与 CUDA 图像自动矫正 | C++17、CMake 3.22+、OpenCV 5.0；`AutoReform` 另需 CUDA |
-| [Lab4/](Lab4/) | MNIST 手写数字识别，基于手写 C / CUDA SMO SVM（含数据转换、训练与评测） | C++17、CMake 3.22+、OpenCV 4、CUDA（另有 CPU 版源码） |
-| [Lab6/](Lab6/) | Haar 级联人脸/人眼检测、人脸隐私保护、CAMShift 目标跟踪 | C++17、CMake、OpenCV（含 `highgui` / `videoio`）；实时检测需摄像头与级联 XML |
-| [Lab7/](Lab7/) | PCF8591 I²C 驱动、LibTorch 手势 CNN 分类与实时控灯、自研 C++20 YOLO 手势检测 | CMake、LibTorch、OpenCV 4；控灯需摄像头与 I²C，YOLO 另需 CUDA、cJSON（见[子目录文档](Lab7/SignClassifier_YOLO/README.md)） |
-| [Lab8/](Lab8/) | 基于 MFCC + GMM-HMM 的 0–9 孤立数字语音识别（录音、训练、评估、预测） | Python 3，依赖见 [requirements.txt](Lab8/requirements.txt)；麦克风模式需 PyAudio + PortAudio |
-| [mahjongHelper/](mahjongHelper/) | 麻将牌面旋转框检测（YOLOv8-OBB）、昇腾/ONNX 双后端推理客户端与 SSD1306 OLED 驱动 | C++20、CMake 3.22+、OpenCV 4、yaml-cpp；推理需 Ascend CANN 或 ONNX Runtime，训练需 LibTorch + CUDA |
+## 综合项目：mahjongHelper
 
-## mahjongHelper
+`mahjongHelper` 是一套从底层模型训练、端侧推理到麻将规则计算与嵌入式外设交互完整自研的 C++20 工程，能够在摄像头实时视频流中识别旋转麻将牌面、自动划分手牌/副露/宝牌指示牌区域，并在开发板 OLED 屏幕或 PC 窗口上实时输出**平面何切推荐**或**和牌役种与点数计算结果**。
 
-麻将辅助识别项目，分为训练、推理后端、客户端和屏幕驱动四个模块：
+### 系统流程与核心特性
 
-- `YOLO/`：C++20 + LibTorch 实现的旋转框目标检测网络（C2f、SPPF、FPN/PAN 与三尺度解耦头，支持水平框预训练和旋转框微调）、数据增强工具 `enhanceData`，以及不依赖 LibTorch 的预处理库 `yolo_preprocess` 和 OBB 解码/NMS 库 `yolo_decode`。训练配置参考 [example.toml](mahjongHelper/YOLO/example.toml)。
-- `backend/`：推理后端抽象（`InferBackend`），通过 CMake 变量 `INFER_BACKEND` 在 `ASCEND`（AscendCL `.om`）与 `ONNX`（ONNX Runtime `.onnx`）之间切换。
-- `mahjongCalculater.cpp`：实时检测客户端，从摄像头（默认 `/dev/video0`）或视频文件读帧，显示检测结果并写出 `result.mp4`。
-- `OLEDDriver/`：Atlas 200I DK A2 + Pioneer600 的 SSD1306 128×64 4 线 SPI C++20 驱动，支持 `cv::Mat` 直接渲染和 PC 仿真模式，详见 [OLEDDriver/README.md](mahjongHelper/OLEDDriver/README.md)。
+1. **自研 C++20 + LibTorch 旋转框检测训练框架（`YOLO/`）**
+   - 从零实现 YOLOv8-OBB 网络结构（C2f、SPPF、FPN/PAN 与三尺度解耦头），支持水平框预训练与旋转框微调（`train`、`finetune`），以及权重迁移工具（`expand_head`、`expand_input`）和数据增强工具（`enhanceData`）。
+   - 推理侧的预处理与标签映射（`yolo_preprocess`）、OBB 解码与旋转 NMS（`yolo_decode`）完全不依赖 LibTorch，可直接部署到边缘开发板。
+2. **解耦的双后端推理引擎（`backend/`）**
+   - 通过 `InferBackend` 抽象推理接口，使用 CMake 选项 `INFER_BACKEND` 在华为昇腾 **AscendCL（`.om`）** 与 PC 端 **ONNX Runtime（`.onnx`）** 之间无缝切换。
+3. **牌面空间分组与多帧跟踪（`detectROI.cpp`、`tile_tracker.hpp`）**
+   - 基于并查集与几何聚类将检测到的旋转框自动划分为手牌区、副露区与宝牌指示牌。
+   - 支持 **90° 旋转副露（吃/碰/明杠/暗杠）**、**待牌手牌**与**宝牌指示牌**识别，并结合多帧跟踪平滑检测抖动。
+4. **双客户端与规则计算引擎**
+   - **平面何切客户端（`mahjongCalculator`）**：集成 `mahjong-cpp`，根据当前识别出的手牌、副露、宝牌指示牌与场况自动估算巡目与剩余牌山，实时计算向听数、进张数与期望打点，给出排序后的何切建议。
+   - **和牌算点客户端（`agariCalculator`）**：基于自研立直麻将算点库（`calculator/`，包含面子拆解、役种判定、符数与点数计算），实时识别和牌牌型并输出役种与番/符/点数。
+   - **视频自动预标注工具（`prelabel_video`）**：按指定步长抽取视频帧并输出检测标签与可视化结果，用于快速扩充训练数据集。
+5. **开发板外设交互（`OLEDDriver/`、`ON_BOARD` 模式）**
+   - 集成自研 Atlas 200I DK A2 + Pioneer600 的 SSD1306 128×64 4 线 SPI C++20 驱动（详见 [OLEDDriver/README.md](mahjongHelper/OLEDDriver/README.md)）。
+   - 通过 `/dev/i2c-7` 读取摇杆按键，支持在 OLED 上翻页浏览何切候选、配置场风/自风/本场/立直棒/自摸与立直等场况参数。
 
-开发板端编译客户端（默认 `INFER_BACKEND=ASCEND`，若 CMake 未自动找到 CANN，可先 source CANN 的 `set_env.sh` 或传 `-DASCEND_CANN_PATH=...`）：
+### 模块总览
+
+| 路径 | 职责 |
+| --- | --- |
+| [mahjongHelper/YOLO/](mahjongHelper/YOLO/) | YOLOv8-OBB 训练/微调、数据增强、无 LibTorch 预处理（`yolo_preprocess`）与 OBB 解码（`yolo_decode`） |
+| [mahjongHelper/backend/](mahjongHelper/backend/) | 推理后端抽象（`InferBackend`），支持 `ASCEND` 与 `ONNX` |
+| [mahjongHelper/detectROI.cpp](mahjongHelper/detectROI.cpp) / [tile_tracker.hpp](mahjongHelper/tile_tracker.hpp) | 旋转牌面 ROI 分组（手牌、90° 副露、宝牌指示牌）与帧间跟踪 |
+| [mahjongHelper/calculator/](mahjongHelper/calculator/) | 自研立直麻将面子拆解、役种、符数与点数计算库（`mahjong_calculator`） |
+| [mahjongHelper/mahjongCalculator.cpp](mahjongHelper/mahjongCalculator.cpp) | `mahjong-cpp` 驱动的实时平面何切客户端 |
+| [mahjongHelper/agariCalculator.cpp](mahjongHelper/agariCalculator.cpp) | 实时和牌役种与点数计算客户端 |
+| [mahjongHelper/prelabel_video.cpp](mahjongHelper/prelabel_video.cpp) | 视频帧自动预标注工具 |
+| [mahjongHelper/OLEDDriver/](mahjongHelper/OLEDDriver/) | SSD1306 OLED SPI 驱动、字体渲染与 PC 仿真支持 |
+| [mahjongHelper/third-party/](mahjongHelper/third-party/) | 第三方库：`mahjong-cpp`、`cJSON` |
+
+### 编译与运行
+
+依赖要求：C++20、CMake 3.22+、OpenCV 4、`yaml-cpp`；推理需 Ascend CANN 或 ONNX Runtime，训练需 LibTorch + CUDA。
+
+#### 1. 开发板端编译（Ascend + OLED/摇杆）
+
+若 CMake 未自动找到 CANN，请先 `source` CANN 的 `set_env.sh` 或传 `-DASCEND_CANN_PATH=...`：
 
 ```bash
 cd mahjongHelper
-cmake -S . -B build -DINFER_BACKEND=ASCEND
+cmake -S . -B build \
+  -DINFER_BACKEND=ASCEND \
+  -DON_BOARD=ON \
+  -DRelease=ON
 cmake --build build -j
 ```
 
-PC 端使用 ONNX Runtime 编译客户端（非系统包安装时传 `-DONNXRUNTIME_ROOT=...`）：
+#### 2. PC 端编译（ONNX Runtime + OpenCV 窗口可视化）
+
+若 ONNX Runtime 非系统包安装，可额外传入 `-DONNXRUNTIME_ROOT=/path/to/onnxruntime`：
 
 ```bash
 cd mahjongHelper
-cmake -S . -B build-onnx -DINFER_BACKEND=ONNX
+cmake -S . -B build-onnx \
+  -DINFER_BACKEND=ONNX \
+  -DXWINDOW_FORWARD=ON
 cmake --build build-onnx -j
 ```
 
-运行客户端：
+常用 CMake 选项：
+- `INFER_BACKEND`：`ASCEND`（默认）或 `ONNX`
+- `ON_BOARD`：启用 SSD1306 OLED 与 I²C 摇杆交互（默认 `OFF`）
+- `XWINDOW_FORWARD`：启用 OpenCV HighGUI 实时窗口显示（默认 `OFF`）
+- `Release`：关闭调试用的 `result.mp4` 录像输出（默认 `OFF`）
+- `BUILD_CALCULATOR_TESTS` / `BUILD_ROI_TESTS`：构建算点库与 ROI 分组单元测试
+
+#### 3. 运行客户端与工具
 
 ```bash
-./build/mahjongCalculater <model_path> <data_yml> [camera_or_video]
+# 实时平面何切客户端（省略第 3 个参数时默认打开 /dev/video0）
+./build/mahjongCalculator <model_path> <data_yml> [camera_or_video]
+
+# 实时和牌算点客户端
+./build/agariCalculator <model_path> <data_yml> [camera_or_video]
+
+# 视频自动预标注
+./build/prelabel_video <model_path> <data_yml> <video_path> <output_dir> [stride=15] [conf_thresh=0.45] [nms_iou=0.5] [save_vis=1] [device_id=0]
 ```
 
-独立编译 YOLO 训练与数据增强工具（需要 LibTorch、CUDA 和 yaml-cpp）：
+> 注：模型权重（`.om` / `.onnx` / `.pt`）与测试视频未纳入 Git 版本控制，需自行准备或从 Release 附件获取。
+
+#### 4. 独立编译 YOLO 训练与数据增强工具（PC / GPU）
+
+训练配置参考 [mahjongHelper/YOLO/example.toml](mahjongHelper/YOLO/example.toml)：
 
 ```bash
 cd mahjongHelper/YOLO
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/libtorch
 cmake --build build -j
 ./build/train example.toml
 ```
 
-## 各实验说明
+---
 
-### Lab1
+## 课程平时实验
 
-手写 C 版 SMO SVM（`SVM.c`、`SVM.h`），配套 `HandleData.c`、`train.c`、`test.c` 用于离线整理数据和训练测试。对战客户端包括 `RPS.c`、`MarkovClient.c`、`SVM_Client.c`、`Markov_SVM_Client.c` 和 `RPSSVM.c`，默认连接课程服务器 `eelab.madeinpku.club:8888`。
+各平时实验的目录结构、依赖与编译运行说明已整理至对应子目录的 `README.md`：
 
-```bash
-cd Lab1
-gcc Markov_SVM_Client.c SVM.c -o markov_svm_client -lcjson -lm
-```
+| 目录 | 实验内容 | 主要技术 / 硬件 | 文档 |
+| --- | --- | --- | --- |
+| [Lab1/](Lab1/) | 猜拳对战客户端、马尔可夫预测、手写 C 版 SMO SVM 与融合策略 | C、cJSON | [Lab1/README.md](Lab1/README.md) |
+| [Lab2/](Lab2/) | BMP280 I²C 温压采集、CPU / CUDA 核 K-means 与 PPM 绘图 | C、CUDA、cuBLAS、I²C | [Lab2/README.md](Lab2/README.md) |
+| [Lab3/](Lab3/) | 颜色转换、透视变换、轮廓提取、霍夫圆检测与 CUDA 自动矫正 | C++17、CMake、OpenCV、CUDA | [Lab3/README.md](Lab3/README.md) |
+| [Lab4/](Lab4/) | MNIST 手写数字识别（手写 C / CUDA SMO SVM 完整流水线） | C/C++17、CUDA、OpenCV | [Lab4/README.md](Lab4/README.md) |
+| [Lab6/](Lab6/) | Haar 级联人脸/人眼检测、人脸隐私保护与 CAMShift 目标跟踪 | C++17、CMake、OpenCV | [Lab6/README.md](Lab6/README.md) |
+| [Lab7/](Lab7/) | PCF8591 I²C 驱动、LibTorch 手势 CNN 控灯与自研 C++20 YOLO 手势检测 | C++17/20、LibTorch、CUDA、I²C | [Lab7/README.md](Lab7/README.md) |
+| [Lab8/](Lab8/) | 基于 MFCC + GMM-HMM 的 0–9 孤立数字语音识别 | Python 3、MFCC、GMM-HMM | [Lab8/README.md](Lab8/README.md) |
 
-### Lab2
+---
 
-硬件部分为 `BMP280.c/.h` 和 `test_temp_capture.c`，通过 Linux I²C 读取温压数据。聚类部分包含标准 K-means、多项式核、RBF 核和扩散核，均有 CPU（`.c`）和 CUDA（`.cu`）实现。
+## 开源许可与第三方组件
 
-CPU 最小流程（生成 1,000 个二维样本，聚成 2 簇并绘制 `result.ppm`）：
-
-```bash
-cd Lab2
-gcc generate_data_blobs.c -o generate_data.out -lm
-gcc K_means.c -o K_means.out -lm
-gcc generate_graph.c -o generate_graph.out -lm
-./generate_data.out && ./K_means.out && ./generate_graph.out result.ppm
-```
-
-`test.sh` 会自动编译指定 `.cu` 文件，并在 blobs、circles、moons、bars 四组数据上批量测试：
-
-```bash
-cd Lab2
-bash test.sh K_means_with_diffusion_kernel_cuda.cu diffusion_cuda
-```
-
-### Lab3
-
-包含 5 个独立 CMake 子工程：`ColorConversion`、`PerspectiveTransformation`、`findContours`、`hough` 和 `AutoReform`。各子工程的 `CMakeLists.txt` 均要求 `OpenCV 5.0`，`AutoReform` 另需 CUDA。
-
-```bash
-cd Lab3/ColorConversion
-cmake -S . -B build
-cmake --build build
-```
-
-### Lab4
-
-默认 `CMakeLists.txt` 构建 CUDA 版手写数字识别流水线：`idx2raw`、`picToVec`、`raw2db`、`train`、`test`（要求 CMake 3.22+、OpenCV 4 和 CUDA）。目录里同时放了 CPU 与单次/A100 版本源码（`SVM/SVM.c`、`train_cpu.cpp`、`train_cpu_batch.cpp`、`trainInOneGo.cpp`、`benchmark_cpu.cpp`、`benchmarkforA100.cpp`），需要时可单独编译。
-
-```bash
-cd Lab4
-cmake -S . -B build
-cmake --build build -j
-```
-
-### Lab6
-
-`Section1` 构建 `faceDetect` 和 `privacyProtect`，`Section2` 构建 `track`（CAMShift 目标跟踪，命令行传入视频路径）。`Section1` 源码里硬编码了 `/home/HwHiAiUser/haarcascade_frontalface_default.xml`、`/home/HwHiAiUser/haarcascade_eye.xml` 和 `/dev/video0`，换机器运行前需先改路径。
-
-### Lab7
-
-- `PCF8591.c/.h`：Linux I²C ADC/DAC 驱动。
-- `SignClassifier_nn/`：构建 5 类 HSV 手势 CNN 训练/测试程序 `SignClassifier`（配置模板见 [example_config.toml](Lab7/SignClassifier_nn/example_config.toml)）和实时控灯程序 `GestureControlLED`（打不开 `/dev/i2c-7` 时自动切到仿真模式）。
-
-```bash
-cd Lab7/SignClassifier_nn
-cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/libtorch
-cmake --build build -j
-./build/SignClassifier config.toml
-```
-
-- `SignClassifier_YOLO/`：34 类手势目标检测工程，构建步骤、数据标注格式和 TensorBoard 日志查看方式见 [Lab7/SignClassifier_YOLO/README.md](Lab7/SignClassifier_YOLO/README.md)。
-
-### Lab8
-
-支持录制音频样本、划分数据集训练 GMM-HMM、交叉验证评估与单句预测。安装 PyAudio 和 PortAudio 后可使用 `record` 录音，或在 `predict` 时省略 WAV 参数直接走麦克风输入。
-
-```bash
-cd Lab8
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python digit_recognition.py train --data-dir /path/to/dataset
-python digit_recognition.py predict /path/to/sample.wav
-```
-
-`train` 支持 `--data-dir`（含 `groups.csv`、`meta.json` 或 `序号_数字.wav` 的目录）和 `--data-zip`（含 `groups.csv` 的 ZIP），默认模型保存为 `digit_hmm.pkl`。
+本项目采用 **GNU General Public License v3.0 (GPL-3.0)** 许可协议，详见 [LICENSE](LICENSE)；第三方组件及其许可声明见 [NOTICE](NOTICE)。
