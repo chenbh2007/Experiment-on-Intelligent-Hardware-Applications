@@ -13,8 +13,9 @@
 1. **自研 C++20 + LibTorch 旋转框检测训练框架（`YOLO/`）**
    - 从零实现 YOLOv8-OBB 网络结构（C2f、SPPF、FPN/PAN 与三尺度解耦头），支持水平框预训练与旋转框微调（`train`、`finetune`），以及权重迁移工具（`expand_head`、`expand_input`）和数据增强工具（`enhanceData`）。
    - 推理侧的预处理与标签映射（`yolo_preprocess`）、OBB 解码与旋转 NMS（`yolo_decode`）完全不依赖 LibTorch，可直接部署到边缘开发板。
-2. **解耦的双后端推理引擎（`backend/`）**
-   - 通过 `InferBackend` 抽象推理接口，使用 CMake 选项 `INFER_BACKEND` 在华为昇腾 **AscendCL（`.om`）** 与 PC 端 **ONNX Runtime（`.onnx`）** 之间无缝切换。
+2. **解耦的多后端推理引擎（`backend/`）**
+   - 通过 `InferBackend` 抽象推理接口，使用 CMake 选项 `INFER_BACKEND` 在华为昇腾 **AscendCL（`.om`）**、PC 端 **ONNX Runtime（`.onnx`）** 与 **OpenAI 兼容视觉大模型后端（`VLLM`）** 之间无缝切换。
+   - `VllmBackend` 通过结构化 JSON 输出向 vLLM / 云端 VLM 请求旋转锚框，并在后端内部按解码逆变换合成为伪 YOLO 三尺度特征图，实现下游解码、ROI 分组与客户端逻辑零改动复用（适合离线对照实验与跨域视频自动预标注）。
 3. **牌面空间分组与多帧跟踪（`detectROI.cpp`、`tile_tracker.hpp`）**
    - 基于并查集与几何聚类将检测到的旋转框自动划分为手牌区、副露区与宝牌指示牌。
    - 支持 **90° 旋转副露（吃/碰/明杠/暗杠）**、**待牌手牌**与**宝牌指示牌**识别，并结合多帧跟踪平滑检测抖动。
@@ -31,7 +32,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | [mahjongHelper/YOLO/](mahjongHelper/YOLO/) | YOLOv8-OBB 训练/微调、数据增强、无 LibTorch 预处理（`yolo_preprocess`）与 OBB 解码（`yolo_decode`） |
-| [mahjongHelper/backend/](mahjongHelper/backend/) | 推理后端抽象（`InferBackend`），支持 `ASCEND` 与 `ONNX` |
+| [mahjongHelper/backend/](mahjongHelper/backend/) | 推理后端抽象（`InferBackend`），支持 `ASCEND`、`ONNX` 与 `VLLM`（配置模板见 [vllm_config.example.yaml](mahjongHelper/backend/vllm_config.example.yaml)） |
 | [mahjongHelper/detectROI.cpp](mahjongHelper/detectROI.cpp) / [tile_tracker.hpp](mahjongHelper/tile_tracker.hpp) | 旋转牌面 ROI 分组（手牌、90° 副露、宝牌指示牌）与帧间跟踪 |
 | [mahjongHelper/calculator/](mahjongHelper/calculator/) | 自研立直麻将面子拆解、役种、符数与点数计算库（`mahjong_calculator`） |
 | [mahjongHelper/mahjongCalculator.cpp](mahjongHelper/mahjongCalculator.cpp) | `mahjong-cpp` 驱动的实时平面何切客户端 |
@@ -42,7 +43,7 @@
 
 ### 编译与运行
 
-依赖要求：C++20、CMake 3.22+、OpenCV 4、`yaml-cpp`；推理需 Ascend CANN 或 ONNX Runtime，训练需 LibTorch + CUDA。
+依赖要求：C++20、CMake 3.22+、OpenCV 4、`yaml-cpp`；推理需 Ascend CANN、ONNX Runtime 或 `curl`（`VLLM` 后端），训练需 LibTorch + CUDA。
 
 #### 1. 开发板端编译（Ascend + OLED/摇杆）
 
@@ -69,14 +70,33 @@ cmake -S . -B build-onnx \
 cmake --build build-onnx -j
 ```
 
+#### 3. VLM / vLLM 对照与预标注后端编译
+
+```bash
+cd mahjongHelper
+cmake -S . -B build-vllm \
+  -DINFER_BACKEND=VLLM \
+  -DXWINDOW_FORWARD=ON
+cmake --build build-vllm -j
+```
+
+运行时将 [mahjongHelper/backend/vllm_config.example.yaml](mahjongHelper/backend/vllm_config.example.yaml)（或自定义 YAML）作为 `<model_path>` 传入，也支持通过环境变量 `VLLM_BASE_URL`、`VLLM_MODEL`、`VLLM_API_KEY`（或 `OPENAI_API_KEY`）覆盖配置：
+
+```bash
+export VLLM_BASE_URL="https://your-endpoint/v1/chat/completions"
+export VLLM_MODEL="your-vlm-model"
+export VLLM_API_KEY="your-api-key"
+./build-vllm/mahjongCalculator backend/vllm_config.example.yaml <data_yml> [camera_or_video]
+```
+
 常用 CMake 选项：
-- `INFER_BACKEND`：`ASCEND`（默认）或 `ONNX`
+- `INFER_BACKEND`：`ASCEND`（默认）、`ONNX` 或 `VLLM`
 - `ON_BOARD`：启用 SSD1306 OLED 与 I²C 摇杆交互（默认 `OFF`）
 - `XWINDOW_FORWARD`：启用 OpenCV HighGUI 实时窗口显示（默认 `OFF`）
 - `Release`：关闭调试用的 `result.mp4` 录像输出（默认 `OFF`）
 - `BUILD_CALCULATOR_TESTS` / `BUILD_ROI_TESTS`：构建算点库与 ROI 分组单元测试
 
-#### 3. 运行客户端与工具
+#### 4. 运行客户端与工具
 
 ```bash
 # 实时平面何切客户端（省略第 3 个参数时默认打开 /dev/video0）
@@ -91,7 +111,7 @@ cmake --build build-onnx -j
 
 > 注：模型权重（`.om` / `.onnx` / `.pt`）与测试视频未纳入 Git 版本控制，需自行准备或从 Release 附件获取。
 
-#### 4. 独立编译 YOLO 训练与数据增强工具（PC / GPU）
+#### 5. 独立编译 YOLO 训练与数据增强工具（PC / GPU）
 
 训练配置参考 [mahjongHelper/YOLO/example.toml](mahjongHelper/YOLO/example.toml)：
 
